@@ -182,10 +182,7 @@ impl App {
                     .find(|(key, _)| *key == id)
                     .ok_or_else(|| anyhow::anyhow!("Deleted project not found"))?;
                 self.modal = Some(Modal::Confirm(
-                    format!(
-                        "Recover '{}' and its contents as a new revision?",
-                        crate::tui::line(path)
-                    ),
+                    crate::tui::line(path),
                     Confirm::RecoverProject(id),
                 ));
             }

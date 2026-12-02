@@ -110,7 +110,16 @@ impl Vault {
         if &next == self.collection() {
             return Ok(());
         }
-        next.validate_new_destinations(self.collection())?;
+        let current = self.collection();
+        ensure!(
+            current
+                .projects
+                .keys()
+                .all(|id| next.projects.contains_key(id))
+                && current.deleted_projects == next.deleted_projects,
+            "Use Vault::delete_project or Vault::recover_project to change project recovery history"
+        );
+        next.validate_new_destinations(current)?;
         self.save_edit(next, None)
     }
 

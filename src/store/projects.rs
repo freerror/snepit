@@ -18,16 +18,15 @@ impl Vault {
             path: self.collection().project_path(id),
             revision: self.head.context("No committed revision")?.to_string(),
         };
-        self.update(|data| {
-            data.deleted_projects.insert(id, entry);
-            for id in projects {
-                data.projects.remove(&id);
-            }
-            for id in snippets {
-                data.snippets.remove(&id);
-            }
-            Ok(())
-        })
+        let mut next = self.collection().clone();
+        next.deleted_projects.insert(id, entry);
+        for id in projects {
+            next.projects.remove(&id);
+        }
+        for id in snippets {
+            next.snippets.remove(&id);
+        }
+        self.save_edit(next, None)
     }
 
     /// Merge only the selected subtree from its last live snapshot, never reset the branch.

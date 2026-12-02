@@ -144,7 +144,6 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
             })
             .is_err()
     );
-    assert!(writer.update(|data| data.delete_project(parent)).is_err());
     advance_without_session_lock(&writer)?;
     let error = writer
         .update(|data| {

@@ -1,7 +1,7 @@
 use crate::tui::{
     edit::{Editor, Field},
     line,
-    modal::{Modal, Picker, Preview},
+    modal::{Confirm, Modal, Picker, Preview, Target},
     safe,
 };
 use ratatui::{
@@ -28,18 +28,46 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect) -> Rect {
             draw_field(frame, field, input, true);
             frame.render_widget(Line::from(" Enter apply  ·  Esc cancel"), hint);
         }
-        Modal::Confirm(message, _) => {
-            let rect = centered(area, 7);
-            frame.render_widget(Clear, rect);
-            frame.render_widget(
-                Paragraph::new(format!("{message}\n\n[y] confirm   [Esc/n] cancel"))
-                    .wrap(Wrap { trim: true })
-                    .block(Block::bordered().title(" Confirm ")),
-                rect,
-            );
-        }
+        Modal::Confirm(message, action) => draw_confirm(frame, centered(area, 7), message, action),
     }
     Rect::ZERO
+}
+
+fn draw_confirm(frame: &mut Frame<'_>, area: Rect, message: &str, action: &Confirm) {
+    let border = Block::bordered().title(" Confirm ");
+    let [body, keys] = Layout::vertical([C::Min(1), C::Length(1)]).areas(border.inner(area));
+    frame.render_widget(Clear, area);
+    frame.render_widget(border, area);
+    frame.render_widget(Line::from("[y] confirm   [Esc/n] cancel"), keys);
+    let question = match action {
+        Confirm::Delete(Target::Project(_)) => {
+            "Delete project and ALL its subprojects and snippets?"
+        }
+        Confirm::RecoverProject(_) => "Recover project and its contents as a new revision?",
+        _ => {
+            frame.render_widget(Paragraph::new(message).wrap(Wrap { trim: true }), body);
+            return;
+        }
+    };
+    let [warning, path, hint] =
+        Layout::vertical([C::Length(1), C::Length(1), C::Fill(1)]).areas(body);
+    frame.render_widget(Line::from(question), warning);
+    draw_path(frame, path, message);
+    if matches!(action, Confirm::Delete(_)) {
+        frame.render_widget(Line::from("Recover with w then R."), hint);
+    }
+}
+
+// Keep the leaf visible when a long ancestor path does not fit on one row.
+fn draw_path(frame: &mut Frame<'_>, area: Rect, path: &str) {
+    let path = Line::from(path);
+    if path.width() <= usize::from(area.width) {
+        frame.render_widget(path, area);
+    } else {
+        let [ellipsis, suffix] = Layout::horizontal([C::Length(1), C::Fill(1)]).areas(area);
+        frame.render_widget(Line::from("…"), ellipsis);
+        frame.render_widget(path.right_aligned(), suffix);
+    }
 }
 
 fn centered(area: Rect, height: u16) -> Rect {

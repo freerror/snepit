@@ -140,17 +140,6 @@ impl Collection {
         false
     }
 
-    /// Remove an empty leaf only. Use `Vault::delete_project` for recoverable subtree deletion.
-    pub fn delete_project(&mut self, id: Id) -> Result<()> {
-        ensure!(
-            !self.projects.values().any(|p| p.parent == Some(id))
-                && !self.snippets.values().any(|s| s.project == Some(id)),
-            "Move or delete this project's snippets and child projects first"
-        );
-        self.projects.remove(&id);
-        Ok(())
-    }
-
     /// A project's owned subtree includes archived descendants and their snippets.
     pub(crate) fn subtree(&self, root: Id) -> Result<(BTreeSet<Id>, Vec<Id>)> {
         ensure!(self.projects.contains_key(&root), "Project does not exist");

@@ -83,10 +83,7 @@ impl App {
 
     pub fn confirm_delete_target(&mut self, target: Target) {
         let message = match target {
-            Target::Project(id) => format!(
-                "Delete '{}' and ALL its subprojects and snippets? Recover with w then R.",
-                super::super::line(&self.data().project_path(id))
-            ),
+            Target::Project(id) => super::super::line(&self.data().project_path(id)),
             Target::Snippet(id) => format!(
                 "Delete '{}' from the live vault? Earlier encrypted revisions remain.",
                 super::super::line(&self.data().snippets[&id].title)
