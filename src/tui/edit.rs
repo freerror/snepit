@@ -27,42 +27,74 @@ pub struct Field {
     pub text: TextArea<'static>,
     pub multiline: bool,
     pub rect: Rect,
-    initial_display: String,
+    line_ending: &'static str,
+    pub read_only: bool,
+    original: String,
 }
 
 impl Field {
     pub fn new(label: &'static str, value: &str, multiline: bool) -> Self {
-        let value = if multiline {
-            safe(value)
+        // TextArea works in logical lines. Only allow edits when joining those
+        // lines with the stored delimiter can reproduce the original exactly.
+        let line_ending = if multiline && value.contains("\r\n") {
+            "\r\n"
+        } else if multiline && value.contains('\r') {
+            "\r"
+        } else {
+            "\n"
+        };
+        let display = if multiline {
+            safe(&normalize_breaks(value))
         } else {
             super::line(value)
         };
-        let mut text = TextArea::new(value.split('\n').map(str::to_string).collect());
+        let read_only = !display.split('\n').eq(value.split(line_ending));
+        let mut text = TextArea::new(display.split('\n').map(str::to_string).collect());
         text.set_cursor_line_style(Style::default());
         Self {
             label,
             text,
             multiline,
             rect: Rect::ZERO,
-            initial_display: value,
+            line_ending,
+            read_only,
+            original: value.to_owned(),
         }
     }
 
     pub fn value(&self) -> String {
-        self.text.lines().join("\n")
+        if self.read_only {
+            return self.original.clone();
+        }
+        self.text.lines().join(self.line_ending)
     }
 
     fn edited_value(&self) -> Option<String> {
-        let value = self.value();
-        (value != self.initial_display).then_some(value)
+        let changed = !self.read_only
+            && !self
+                .text
+                .lines()
+                .iter()
+                .eq(self.original.split(self.line_ending));
+        changed.then(|| self.value())
+    }
+
+    fn ensure_editable(&self) -> Result<()> {
+        ensure!(
+            !self.read_only,
+            "{} is read-only: editing would change stored line endings or control characters",
+            self.label
+        );
+        Ok(())
     }
 
     pub fn paste(&mut self, text: &str) -> Result<()> {
-        if !self.multiline {
-            self.text
-                .insert_str(super::line(&text.replace("\r\n", "\n")));
-            return Ok(());
-        }
+        self.ensure_editable()?;
+        ensure!(
+            self.multiline || !text.chars().any(char::is_control),
+            "{} needs one line of text. Use Content or Notes for multiline paste.",
+            self.label
+        );
         ensure!(
             !text
                 .chars()
@@ -70,8 +102,7 @@ impl Field {
             "Paste rejected: unsupported control character; nothing inserted"
         );
         // Terminals may send bare CR; preserve every logical break, including the last.
-        self.text
-            .insert_str(text.replace("\r\n", "\n").replace('\r', "\n"));
+        self.text.insert_str(normalize_breaks(text));
         Ok(())
     }
 
@@ -108,6 +139,10 @@ impl Field {
             _ => {}
         }
     }
+}
+
+fn normalize_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 pub struct Editor {
@@ -152,7 +187,16 @@ impl Editor {
             }
             K::Tab => self.index = (self.index + 1) % self.fields.len(),
             K::BackTab => self.index = (self.index + self.fields.len() - 1) % self.fields.len(),
-            _ if self.insert => self.fields[self.index].insert(key),
+            _ if self.insert => {
+                self.fields[self.index].ensure_editable()?;
+                self.fields[self.index].insert(key);
+            }
+            K::Char('d') if key.modifiers.is_empty() => {
+                let field = &mut self.fields[self.index];
+                field.ensure_editable()?;
+                field.text.select_all();
+                field.text.cut();
+            }
             K::Char('r') if key.modifiers.is_empty() => {
                 if let Document::Item(Draft::Project(Some(id), _)) = self.document {
                     app.archive_target(super::modal::Target::Project(id))?;
@@ -203,10 +247,6 @@ impl Editor {
                 field.text.undo();
             }
             K::Char('y') => app.copy_text(field.value()),
-            K::Char('d') => {
-                field.text.select_all();
-                field.text.cut();
-            }
             _ => {}
         }
     }

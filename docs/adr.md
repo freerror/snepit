@@ -96,7 +96,7 @@
 - *Decided*: `q` and `ctrl+c` quit the app from normal mode.
 - *Decided*: Forms use `i` to enter edit mode and `ctrl+s` to save.
 - *Decided*: Snippet and notes editors use `enter` to insert a newline and `ctrl+s` to save.
-- Bracketed terminal paste inserts into the focused editor field in either mode. Content, notes and scratch keep tabs, spacing and line breaks (CRLF and CR become LF). In those fields a paste containing other terminal control characters is rejected without changing the text.
+- Bracketed terminal paste inserts into the focused editor field in either mode. Content, notes and scratch keep tabs, spacing and line breaks. New fields use LF; existing fields keep their uniform LF, CRLF or CR convention. Fields with mixed endings or non-displayable controls are read-only to avoid changing stored text. A paste the field cannot represent is rejected without changing it.
 - *Decided*: Editor edit mode uses `ctrl+z` to undo and `ctrl+y` or `ctrl+shift+z` to redo.
 - *Decided*: Editor normal mode uses `gg` and `G` to navigate to either end, `i` to edit and `a` to append.
 - *Decided*: Editor normal mode uses `u` and `ctrl+r` to undo and redo.

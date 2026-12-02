@@ -62,11 +62,12 @@ fn draw_field(frame: &mut Frame<'_>, field: &mut Field, area: Rect, selected: bo
     } else {
         Style::default()
     };
+    let access = if field.read_only { " (read-only)" } else { "" };
     field.rect = area;
     field.text.set_cursor_style(cursor);
     field.text.set_block(
         Block::bordered()
-            .title(format!(" {} ", field.label))
+            .title(format!(" {}{access} ", field.label))
             .border_style(border),
     );
     frame.render_widget(&field.text, area);
