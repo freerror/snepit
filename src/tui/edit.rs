@@ -3,7 +3,7 @@ use super::{
     keys::{Motion, ctrl, motion},
     safe,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use crossterm::event::{
     KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M, MouseButton, MouseEvent,
     MouseEventKind,
@@ -57,12 +57,22 @@ impl Field {
         (value != self.initial_display).then_some(value)
     }
 
-    pub fn paste(&mut self, text: &str) {
-        if self.multiline {
-            self.text.insert_str(text);
-        } else {
-            self.text.insert_str(super::line(text));
+    pub fn paste(&mut self, text: &str) -> Result<()> {
+        if !self.multiline {
+            self.text
+                .insert_str(super::line(&text.replace("\r\n", "\n")));
+            return Ok(());
         }
+        ensure!(
+            !text
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t')),
+            "Paste rejected: unsupported control character; nothing inserted"
+        );
+        // Terminals may send bare CR; preserve every logical break, including the last.
+        self.text
+            .insert_str(text.replace("\r\n", "\n").replace('\r', "\n"));
+        Ok(())
     }
 
     pub fn insert(&mut self, key: KeyEvent) {
@@ -88,6 +98,10 @@ impl Field {
                 self.text.delete_next_char();
             }
             K::Enter if self.multiline => self.text.insert_newline(),
+            // Crossterm decodes a raw, unbracketed LF as Ctrl+j.
+            K::Char('j') if self.multiline && key.modifiers == M::CONTROL => {
+                self.text.insert_newline()
+            }
             K::Char(ch) if !ch.is_control() && !key.modifiers.intersects(M::CONTROL | M::ALT) => {
                 self.text.insert_char(ch)
             }
@@ -197,11 +211,11 @@ impl Editor {
         }
     }
 
-    pub fn paste(&mut self, text: &str) {
+    pub fn paste(&mut self, text: &str) -> Result<()> {
         self.discard_armed = false;
-        if self.insert {
-            self.fields[self.index].paste(text);
-        }
+        self.pending_g = false;
+        // Bracketed paste is literal text, not a sequence of editor commands.
+        self.fields[self.index].paste(text)
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent) {

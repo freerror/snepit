@@ -2,7 +2,8 @@ pub const HELP: &str = "\
 NAVIGATE     Tab or h/l focus panes  •  j/k or ↑/↓ move  •  gg/G first/last
              Enter activates a context/project, edits a snippet or previews a revision.
              Mouse click selects; scroll moves within a pane.
-CAPTURE      a new snippet  •  Alt+p new project (child of the active project)
+CAPTURE      a new snippet  •  w then a (or Alt+p) new project
+             New projects go under the active project, or at the root if none is active.
 MANAGE       e edit  •  n notes  •  v preview  •  s status  •  m/M move/reparent
              r archive/unarchive (also in the project editor)  •  C archived view
              D delete from live vault with confirmation
@@ -10,7 +11,7 @@ CLIPBOARD    y copy snippet body  •  Y copy visible titles  •  P duplicate l
              Terminal clipboard uses OSC 52; enable it in your terminal if needed.
 SEARCH       / search focused pane (projects, titles, properties + history)
              f search snippet body  •  # tags (all)  •  S status  •  o sort  •  Esc reset
-SCOPES       w project picker (e edit, v preview)  •  c context picker (a add, e edit)
+SCOPES       w project picker (a add, e edit, v preview)  •  c contexts (a add, e edit)
              [ Home  •  ] Work. Contexts match all their tags; filters combine.
              Pickers: / search, Enter leaves search then Enter selects.
 HISTORY      H focus history  •  Enter/v preview  •  x compare with current  •  R restore body
@@ -18,6 +19,8 @@ HISTORY      H focus history  •  Enter/v preview  •  x compare with current 
 EDITOR       i insert  •  a append  •  Tab/Shift+Tab fields  •  Ctrl+s save
              Esc exits insert; Esc in normal parks item changes. U resume, X discard.
              Ctrl+x twice closes without saving (does not discard a parked draft).
+             Bracketed paste inserts literally in either mode. Use Content or Notes for code.
+             For exact multiline paste, your terminal must support bracketed paste.
              Insert: Enter newline; Ctrl+z/y undo/redo. Normal: u/Ctrl+r, y copy, d clear.
 SCRATCH      \\ focus scratch  •  Ctrl+s save  •  Esc normal, save/unfocus, then close.
 GENERAL      u undo / Ctrl+r redo session changes (adds history)

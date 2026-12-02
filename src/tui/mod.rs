@@ -89,8 +89,7 @@ pub fn run(vault: Vault) -> Result<()> {
     Ok(())
 }
 
-/// Keep tabs and newlines, not terminal control characters. This is applied to
-/// pasted text and at display boundaries, not to the encrypted snapshot format.
+/// Keep tabs and newlines, not terminal control characters, at display boundaries.
 fn safe(text: &str) -> String {
     text.chars()
         .filter(|ch| !ch.is_control() || matches!(ch, '\t' | '\n'))

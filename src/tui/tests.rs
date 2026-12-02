@@ -1,3 +1,4 @@
+mod paste;
 mod review;
 
 use super::{App, app::Pane, modal::Modal, view};
@@ -52,10 +53,14 @@ fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
     let mut app = App::new(Vault::init(&path, fixture_key())?);
-    create_project(&mut app, "Parent");
+    press(&mut app, "wa");
+    app.paste("Parent");
+    save(&mut app);
     press(&mut app, "wG");
     key(&mut app, K::Enter);
-    create_project(&mut app, "Child");
+    press(&mut app, "wai");
+    app.paste("Child");
+    save(&mut app);
     press(&mut app, "wG");
     key(&mut app, K::Enter);
     assert_eq!(
@@ -127,9 +132,7 @@ fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
     assert!(app.data().snippets.is_empty());
 
     press(&mut app, "\\");
-    app.paste("first line");
-    key(&mut app, K::Enter);
-    app.paste("second line");
+    app.paste("first line\r\n\r\tsecond line \r");
     key(&mut app, K::Esc);
     key(&mut app, K::Esc);
     assert!(app.scratch_open);
@@ -138,7 +141,7 @@ fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
     drop(app);
 
     let mut app = open(&path)?;
-    assert_eq!(app.data().scratch, "first line\nsecond line");
+    assert_eq!(app.data().scratch, "first line\n\n\tsecond line \n");
     press(&mut app, "U");
     key(&mut app, K::Tab);
     key(&mut app, K::Tab);
@@ -208,7 +211,16 @@ fn archived_draft_destination_is_rejected_at_save() -> Result<()> {
 fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
-    create_snippet(&mut app, "Example", "one\x1b[31m");
+    // Stored content (e.g. from the core API) still needs a safe display projection.
+    app.vault.update(|data| {
+        data.add_snippet(snepit::model::Snippet {
+            title: "Example".into(),
+            body: "one\x1b[31m".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    app.sync();
     press(&mut app, "H");
     assert!(app.focus == Pane::Right);
     let mut terminal = Terminal::new(TestBackend::new(100, 28))?;
@@ -221,6 +233,7 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
         .collect();
     for label in [
         "Contexts / Projects",
+        "w projects",
         "Snippets",
         "Properties",
         "History",

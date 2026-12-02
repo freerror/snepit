@@ -92,7 +92,7 @@ impl App {
             }))
             .collect();
         self.open_picker(
-            "Projects · e edit · v preview",
+            "Projects · a add · e edit · v preview",
             PickerKind::Project,
             choices,
         );

@@ -119,10 +119,17 @@ impl Picker {
         match key.code {
             K::Esc => return Ok(true),
             K::Char('/') => self.searching = true,
-            K::Char('a') if matches!(self.kind, PickerKind::Context) => {
-                app.create_context();
-                return Ok(true);
-            }
+            K::Char('a') if key.modifiers.is_empty() => match self.kind {
+                PickerKind::Project => {
+                    app.create_project()?;
+                    return Ok(true);
+                }
+                PickerKind::Context => {
+                    app.create_context();
+                    return Ok(true);
+                }
+                _ => {}
+            },
             K::Enter | K::Char('e' | 'v') if !key.modifiers.intersects(M::CONTROL | M::ALT) => {
                 if let Some(value) = self.selected() {
                     return app.pick(self.kind, value, key.code);
@@ -232,15 +239,16 @@ impl Modal {
         }
     }
 
-    pub fn paste(&mut self, text: &str) {
+    pub fn paste(&mut self, text: &str) -> Result<()> {
         match self {
             Self::Editor(editor) => editor.paste(text),
             Self::Prompt(_, field) => field.paste(text),
             Self::Picker(picker) if picker.searching => {
-                picker.query.paste(text);
+                picker.query.paste(text)?;
                 picker.refresh();
+                Ok(())
             }
-            _ => {}
+            _ => Ok(()),
         }
     }
 

@@ -35,7 +35,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_header(frame, app, header);
     draw_body(frame, app, body);
     let footer_text = format!(
-        "{}\n? help  •  Tab/h/l focus  •  a capture  •  / search  •  q quit",
+        "{}\n? help  •  a capture  •  w projects  •  / search  •  q quit",
         line(&app.notice)
     );
     frame.render_widget(

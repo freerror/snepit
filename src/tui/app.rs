@@ -67,7 +67,7 @@ impl App {
             right: ListState::default(),
             lists: [Rect::ZERO; 3],
             modal: None,
-            notice: "a capture  •  Alt+p new project  •  ? help".into(),
+            notice: "w then a: add project  •  Alt+p shortcut".into(),
             copied: None,
             clipboard: None,
             scratch_open: false,
@@ -223,8 +223,10 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if let Some(modal) = &mut self.modal {
-            modal.paste(&super::safe(&text.replace("\r\n", "\n")));
+        if let Some(modal) = &mut self.modal
+            && let Err(error) = modal.paste(text)
+        {
+            self.notice = error.to_string();
         }
     }
 

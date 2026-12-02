@@ -78,7 +78,7 @@
 - *Decided*: `tab` cycles through panes, while `h` and `l` move focus left and right.
 - *Decided*: `1–8` switches between configured views.
 - *Decided*: `w` opens the project picker and `alt+p` creates a project.
-- *Decided*: Within the project picker, `enter` opens, `e` edits and `v` previews the selected project.
+- *Decided*: Within the project picker, `a` adds a project under the active project (or at the root), `enter` opens, `e` edits and `v` previews the selected project.
 - *Decided*: The project editor provides archive and restore actions.
 - *Decided*: `/` searches the active pane, including projects, snippets, properties and versions.
 - *Decided*: `#` filters snippets by tags.
@@ -96,6 +96,7 @@
 - *Decided*: `q` and `ctrl+c` quit the app from normal mode.
 - *Decided*: Forms use `i` to enter edit mode and `ctrl+s` to save.
 - *Decided*: Snippet and notes editors use `enter` to insert a newline and `ctrl+s` to save.
+- Bracketed terminal paste inserts into the focused editor field in either mode. Content, notes and scratch keep tabs, spacing and line breaks (CRLF and CR become LF). In those fields a paste containing other terminal control characters is rejected without changing the text.
 - *Decided*: Editor edit mode uses `ctrl+z` to undo and `ctrl+y` or `ctrl+shift+z` to redo.
 - *Decided*: Editor normal mode uses `gg` and `G` to navigate to either end, `i` to edit and `a` to append.
 - *Decided*: Editor normal mode uses `u` and `ctrl+r` to undo and redo.
