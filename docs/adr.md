@@ -103,7 +103,7 @@
 - *Decided*: Editor normal mode uses `y` to copy content, `d` to clear content and `esc` to return.
 - *Decided*: The scratch buffer follows the EDIT, NORMAL, UNFOCUSED and CLOSED states when pressing `esc` successively.
 - *Decided*: Pickers use `gg` and `G` to navigate to either end and `enter` to confirm a selection.
-- *Decided*: Left click selects a row or positions the editor cursor. Hold the left button and drag within a pane or field to copy visible text on release. Hover and wheel events do not navigate; use the keyboard to scroll.
+- *Decided*: Clicking a context or project in the left pane activates it immediately. Clicking a picker row only highlights it; press `enter` to confirm. Elsewhere, a left click selects a row or positions the editor cursor. Hold the left button and drag within a pane or field to copy visible text on release. Hover and wheel events do not navigate; use the keyboard to scroll.
 - *Decided*: The app preserves locally saved snippets, drafts and scratch content across sessions.
 - *Decided*: Keyboard shortcuts remain consistent across the egui and Ratatui interfaces wherever practical.
 - *Decided*: `ctrl+a` selects all text in edit mode.
