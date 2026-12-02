@@ -28,6 +28,10 @@ pub(super) fn seal(repo: &Path, secret: &str, value: &impl Serialize) -> Result<
         secret,
         OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?;
+    // This staging database is never published until it is closed. It needs
+    // neither a disk-backed rollback journal nor a persistent WAL sidecar.
+    let mode: String = db.query_row("PRAGMA journal_mode = MEMORY", [], |row| row.get(0))?;
+    ensure!(mode == "memory", "Could not configure an in-memory journal");
     let tx = db.transaction()?;
     let payload = Zeroizing::new(serde_json::to_vec(value)?);
     tx.execute_batch("PRAGMA user_version = 1; CREATE TABLE snapshot (payload BLOB NOT NULL);")?;

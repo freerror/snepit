@@ -1,0 +1,29 @@
+# Release policy for the supported Linux/WSL CLI.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[bans]
+multiple-versions = "warn"
+
+[licenses]
+allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
+
+[licenses.private]
+ignore = true
+
+# The source bundle contains SQLite's blessing and fallback crypto sources in
+# addition to the SQLCipher code; native Snepit uses OpenSSL. Review on upgrade.
+[[licenses.exceptions]]
+crate = "sqlcipher-src@420.0.0"
+allow = ["blessing", "WTFPL"]
