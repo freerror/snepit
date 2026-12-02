@@ -1,7 +1,8 @@
 use super::*;
+use crate::tui::app::Nav;
 use MouseButton::Left;
 use MouseEventKind::{Down, Drag, Up};
-use snepit::model::Snippet;
+use snepit::model::{Project, Snippet};
 
 fn seed_snippets(path: &Path, count: usize) -> Result<()> {
     let mut vault = Vault::init(path, fixture_key())?;
@@ -14,6 +15,63 @@ fn seed_snippets(path: &Path, count: usize) -> Result<()> {
         }
         Ok(())
     })?;
+    Ok(())
+}
+
+#[test]
+fn navigation_clicks_apply_and_clear_each_scope_without_enter() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut vault = Vault::init(&temp.path().join("vault.git"), fixture_key())?;
+    let mut project = 0;
+    vault.update(|data| {
+        project = data.add_project(Project {
+            title: "Tools".into(),
+            ..Default::default()
+        });
+        for (title, home, filed) in [("A", true, true), ("B", false, true), ("C", true, false)] {
+            data.add_snippet(Snippet {
+                title: title.into(),
+                tags: home.then(|| "home".into()).into_iter().collect(),
+                project: filed.then_some(project),
+                ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    let mut app = App::new(vault);
+    for (nav, expected) in [
+        (Nav::Context(Some(0)), "AC"),
+        (Nav::Project(Some(project)), "A"),
+        (Nav::Context(None), "AB"),
+        (Nav::Project(None), "ABC"),
+    ] {
+        let buffer = screen(&mut app, 60)?;
+        let index = app.navigation.iter().position(|&row| row == nav).unwrap();
+        let panel = app.lists[0];
+        let pos = Position::new(
+            panel.x + 1,
+            panel.y + 1 + (index - app.left.offset()) as u16,
+        );
+        let before = app.snippets.clone();
+        mouse(&mut app, &buffer, pos, Down(Left));
+        assert_eq!(app.snippets, before);
+        mouse(&mut app, &buffer, pos, Up(Left));
+        let titles: String = app
+            .snippets
+            .iter()
+            .map(|id| app.data().snippets[id].title.as_str())
+            .collect();
+        assert_eq!(titles, expected);
+        assert!(app.nav() == Some(nav));
+        assert!(
+            app.focus
+                == if matches!(nav, Nav::Project(_)) {
+                    Pane::Middle
+                } else {
+                    Pane::Left
+                }
+        );
+    }
     Ok(())
 }
 

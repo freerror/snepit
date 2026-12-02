@@ -250,10 +250,15 @@ impl App {
             return;
         }
         let target = state.offset() + usize::from(item);
-        if target < count {
-            state.select(Some(target));
+        if target >= count {
+            return;
         }
-        self.sync_history();
+        state.select(Some(target));
+        if self.focus == Pane::Left {
+            self.activate(self.navigation[target]);
+        } else {
+            self.sync_history();
+        }
     }
 }
 

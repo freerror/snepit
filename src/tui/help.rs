@@ -1,7 +1,8 @@
 pub const HELP: &str = "\
 NAVIGATE     Tab or h/l focus panes  •  j/k or ↑/↓ move  •  gg/G first/last
              Enter activates a context/project, edits a snippet or previews a revision.
-             Left click selects. Left drag highlights visible text; release to copy.
+             Click a context or project in the left pane to activate it.
+             Left drag highlights visible text; release to copy.
              Hover and wheel do nothing. Use the keyboard to scroll.
 CAPTURE      a new snippet  •  w then a (or Alt+p) new project
              New projects go under the active project, or at the root if none is active.

@@ -161,18 +161,26 @@ fn only_a_left_click_selects_a_browser_or_picker_row() -> Result<()> {
     }
     assert!(app.focus == Pane::Middle && app.clipboard.is_none());
     assert_eq!(app.left.selected(), old);
+    let end = Position::new(row.x + 4, row.y);
+    mouse(&mut app, &buffer, row, Down(Left));
+    mouse(&mut app, &buffer, end, Drag(Left));
+    mouse(&mut app, &buffer, end, Up(Left));
+    assert!(app.clipboard.take().is_some());
+    assert_eq!(app.filter.context, None);
+    assert_eq!(app.left.selected(), old);
     mouse(&mut app, &buffer, row, Down(Left));
     mouse(&mut app, &buffer, row, Up(Left));
     assert!(app.focus == Pane::Left);
     assert_eq!(app.left.selected(), Some(1));
-    assert_eq!(app.filter.context, None); // Enter, not click, activates.
+    assert_eq!(app.filter.context, Some(0));
     press(&mut app, "c");
     let buffer = screen(&mut app, 60)?;
     let items = app.pointer.regions[1];
-    let row = Position::new(items.x, items.y + 1);
+    let row = Position::new(items.x, items.y + 2);
     mouse(&mut app, &buffer, row, Down(Left));
     mouse(&mut app, &buffer, row, Up(Left));
-    assert!(matches!(&app.modal, Some(Modal::Picker(p)) if p.list.selected() == Some(1)));
+    assert!(matches!(&app.modal, Some(Modal::Picker(p)) if p.list.selected() == Some(2)));
+    assert_eq!(app.filter.context, Some(0));
     Ok(())
 }
 
