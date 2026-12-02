@@ -60,6 +60,9 @@ pub enum Draft {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collection {
     next_id: Id,
+    // Encrypted recovery catalog: display path and the Git tip just before deletion.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) deleted_projects: BTreeMap<Id, DeletedProject>,
     pub projects: BTreeMap<Id, Project>,
     pub snippets: BTreeMap<Id, Snippet>,
     pub contexts: Vec<Context>,
@@ -67,10 +70,17 @@ pub struct Collection {
     pub draft: Option<Draft>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DeletedProject {
+    pub path: String,
+    pub revision: String,
+}
+
 impl Default for Collection {
     fn default() -> Self {
         Self {
             next_id: 1,
+            deleted_projects: BTreeMap::new(),
             projects: BTreeMap::new(),
             snippets: BTreeMap::new(),
             contexts: ["Home", "Work"]
@@ -130,6 +140,7 @@ impl Collection {
         false
     }
 
+    /// Remove an empty leaf only. Use `Vault::delete_project` for recoverable subtree deletion.
     pub fn delete_project(&mut self, id: Id) -> Result<()> {
         ensure!(
             !self.projects.values().any(|p| p.parent == Some(id))
@@ -138,6 +149,28 @@ impl Collection {
         );
         self.projects.remove(&id);
         Ok(())
+    }
+
+    /// A project's owned subtree includes archived descendants and their snippets.
+    pub(crate) fn subtree(&self, root: Id) -> Result<(BTreeSet<Id>, Vec<Id>)> {
+        ensure!(self.projects.contains_key(&root), "Project does not exist");
+        let projects: BTreeSet<_> = self
+            .projects
+            .keys()
+            .copied()
+            .filter(|&id| self.within(Some(id), root))
+            .collect();
+        let snippets = self
+            .snippets
+            .iter()
+            .filter(|(_, item)| item.project.is_some_and(|id| projects.contains(&id)))
+            .map(|(&id, _)| id)
+            .collect();
+        Ok((projects, snippets))
+    }
+
+    pub(crate) fn previously_allocated(&self, id: Id) -> bool {
+        id < self.next_id
     }
 
     pub(crate) fn same_items(&self, other: &Self) -> bool {

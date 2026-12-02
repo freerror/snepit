@@ -77,19 +77,22 @@ impl App {
     }
 
     pub fn confirm_delete(&mut self) -> Result<()> {
-        let target = self.target()?;
-        let name = match target {
-            Target::Project(id) => &self.data().projects[&id].title,
-            Target::Snippet(id) => &self.data().snippets[&id].title,
-        };
-        self.modal = Some(Modal::Confirm(
-            format!(
-                "Delete '{}' from the live vault? Earlier encrypted revisions remain.",
-                super::super::line(name)
-            ),
-            Confirm::Delete(target),
-        ));
+        self.confirm_delete_target(self.target()?);
         Ok(())
+    }
+
+    pub fn confirm_delete_target(&mut self, target: Target) {
+        let message = match target {
+            Target::Project(id) => format!(
+                "Delete '{}' and ALL its subprojects and snippets? Recover with w then R.",
+                super::super::line(&self.data().project_path(id))
+            ),
+            Target::Snippet(id) => format!(
+                "Delete '{}' from the live vault? Earlier encrypted revisions remain.",
+                super::super::line(&self.data().snippets[&id].title)
+            ),
+        };
+        self.modal = Some(Modal::Confirm(message, Confirm::Delete(target)));
     }
 
     pub fn confirm(&mut self, action: &Confirm) -> Result<()> {
@@ -106,24 +109,28 @@ impl App {
                 self.after_save("Earlier content restored as a new revision");
             }
             Confirm::Delete(target) => self.delete(*target)?,
+            Confirm::RecoverProject(id) => {
+                self.vault.recover_project(*id)?;
+                self.after_save("Project and its contents recovered from history");
+            }
         }
         Ok(())
     }
 
     fn delete(&mut self, target: Target) -> Result<()> {
-        self.vault.update(|data| match target {
-            Target::Project(id) => data.delete_project(id),
-            Target::Snippet(id) => {
-                data.snippets.remove(&id);
-                Ok(())
+        match target {
+            Target::Project(id) => {
+                self.vault.delete_project(id)?;
+                self.after_save("Project deleted; w then R to recover it and its contents");
             }
-        })?;
-        if let Target::Project(id) = target
-            && self.filter.project == Some(id)
-        {
-            self.filter.project = None;
+            Target::Snippet(id) => {
+                self.vault.update(|data| {
+                    data.snippets.remove(&id);
+                    Ok(())
+                })?;
+                self.after_save("Deleted from live vault; older revisions are retained");
+            }
         }
-        self.after_save("Deleted from live vault; older revisions are retained");
         Ok(())
     }
 

@@ -1,5 +1,6 @@
 mod controls;
 mod paste;
+mod project_recovery;
 mod review;
 
 use super::{App, app::Pane, modal::Modal, view};

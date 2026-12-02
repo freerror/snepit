@@ -44,6 +44,7 @@ impl PromptKind {
 #[derive(Clone, Copy)]
 pub enum PickerKind {
     Project,
+    DeletedProjects,
     Context,
     Move(Target),
     SetStatus(Id),
@@ -53,6 +54,7 @@ pub enum PickerKind {
 #[derive(Clone, Copy)]
 pub enum Value {
     Nav(Nav),
+    DeletedProject(Id),
     Project(Option<Id>),
     Status(Option<Status>),
 }
@@ -130,7 +132,16 @@ impl Picker {
                 }
                 _ => {}
             },
-            K::Enter | K::Char('e' | 'v') if !key.modifiers.intersects(M::CONTROL | M::ALT) => {
+            K::Char('R')
+                if matches!(self.kind, PickerKind::Project)
+                    && !key.modifiers.intersects(M::CONTROL | M::ALT) =>
+            {
+                app.deleted_project_picker();
+                return Ok(true);
+            }
+            K::Enter | K::Char('e' | 'v' | 'D')
+                if !key.modifiers.intersects(M::CONTROL | M::ALT) =>
+            {
                 if let Some(value) = self.selected() {
                     return app.pick(self.kind, value, key.code);
                 }
@@ -144,6 +155,7 @@ impl Picker {
 pub enum Confirm {
     Delete(Target),
     Restore(Revision),
+    RecoverProject(Id),
     Discard,
 }
 

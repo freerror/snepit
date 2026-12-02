@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 
 mod history;
 mod platform;
+mod projects;
 #[cfg(all(test, target_os = "linux"))]
 mod regressions;
 mod sql;

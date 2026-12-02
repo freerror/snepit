@@ -2,7 +2,7 @@ use crate::tui::{
     App,
     app::{Nav, Pane},
     edit::Field,
-    modal::{Modal, Picker, PickerKind, PromptKind, Target, Value},
+    modal::{Confirm, Modal, Picker, PickerKind, PromptKind, Target, Value},
 };
 use anyhow::{Result, bail};
 use crossterm::event::KeyCode as K;
@@ -92,8 +92,21 @@ impl App {
             }))
             .collect();
         self.open_picker(
-            "Projects · a add · e edit · v preview",
+            "Projects · D delete · R recover · a add · e edit · v preview",
             PickerKind::Project,
+            choices,
+        );
+    }
+
+    pub fn deleted_project_picker(&mut self) {
+        let choices = self
+            .vault
+            .deleted_projects()
+            .map(|(id, path)| (format!("{path} (#{id})"), Value::DeletedProject(id)))
+            .collect();
+        self.open_picker(
+            "Deleted projects · Enter to recover",
+            PickerKind::DeletedProjects,
             choices,
         );
     }
@@ -156,12 +169,26 @@ impl App {
 
     pub fn pick(&mut self, kind: PickerKind, value: Value, key: K) -> Result<bool> {
         match key {
-            K::Char('e' | 'v') => return self.picker_detail(value, key),
+            K::Char('e' | 'v' | 'D') => return self.picker_detail(value, key),
             K::Enter => {}
             _ => return Ok(false),
         }
         match (kind, value) {
             (PickerKind::Context | PickerKind::Project, Value::Nav(nav)) => self.activate(nav),
+            (PickerKind::DeletedProjects, Value::DeletedProject(id)) => {
+                let (_, path) = self
+                    .vault
+                    .deleted_projects()
+                    .find(|(key, _)| *key == id)
+                    .ok_or_else(|| anyhow::anyhow!("Deleted project not found"))?;
+                self.modal = Some(Modal::Confirm(
+                    format!(
+                        "Recover '{}' and its contents as a new revision?",
+                        crate::tui::line(path)
+                    ),
+                    Confirm::RecoverProject(id),
+                ));
+            }
             (PickerKind::FilterStatus, Value::Status(status)) => {
                 self.filter.status = status;
                 self.sync();
@@ -195,6 +222,9 @@ impl App {
             (K::Char('e'), Value::Nav(Nav::Context(Some(i)))) => self.edit_context(i)?,
             (K::Char('e'), Value::Nav(Nav::Project(Some(id)))) => self.edit_project(id, false)?,
             (K::Char('v'), Value::Nav(Nav::Project(Some(id)))) => self.preview_project(id),
+            (K::Char('D'), Value::Nav(Nav::Project(Some(id)))) => {
+                self.confirm_delete_target(Target::Project(id))
+            }
             _ => return Ok(false),
         }
         Ok(true)

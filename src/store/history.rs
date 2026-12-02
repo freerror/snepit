@@ -258,6 +258,7 @@ pub(super) fn changes(old: &Collection, next: &Collection, restored: Option<Id>)
     for (id, item) in &next.snippets {
         let event = match old.snippets.get(id) {
             _ if restored == Some(*id) => Activity::Restored,
+            None if old.previously_allocated(*id) => Activity::Restored,
             None => Activity::Captured,
             Some(previous) if previous == item => continue,
             Some(previous) if !previous.archived && item.archived => Activity::Archived,
