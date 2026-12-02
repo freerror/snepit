@@ -5,7 +5,8 @@ use super::{
 };
 use anyhow::Result;
 use crossterm::event::{
-    KeyCode as K, KeyEvent, KeyModifiers as M, MouseButton, MouseEvent, MouseEventKind,
+    KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use ratatui::{
     layout::{Position, Rect},
@@ -26,6 +27,7 @@ pub struct Field {
     pub text: TextArea<'static>,
     pub multiline: bool,
     pub rect: Rect,
+    initial_display: String,
 }
 
 impl Field {
@@ -42,11 +44,17 @@ impl Field {
             text,
             multiline,
             rect: Rect::ZERO,
+            initial_display: value,
         }
     }
 
     pub fn value(&self) -> String {
         self.text.lines().join("\n")
+    }
+
+    fn edited_value(&self) -> Option<String> {
+        let value = self.value();
+        (value != self.initial_display).then_some(value)
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -94,6 +102,7 @@ pub struct Editor {
     pub index: usize,
     pub insert: bool,
     pending_g: bool,
+    discard_armed: bool,
 }
 
 impl Editor {
@@ -106,15 +115,18 @@ impl Editor {
             index,
             insert,
             pending_g: false,
+            discard_armed: false,
         }
     }
 
     pub fn key(&mut self, app: &mut App, key: KeyEvent) -> Result<bool> {
+        if ctrl(key, 'x') {
+            return Ok(key.kind == KeyEventKind::Press && self.discard(app));
+        }
+        self.discard_armed = false;
         if ctrl(key, 's') {
             let close = !matches!(self.document, Document::Scratch(_));
-            let updated = self.updated();
-            app.save_document(updated.clone())?;
-            self.document = updated;
+            app.save_document(self.updated())?;
             return Ok(close);
         }
         match key.code {
@@ -135,6 +147,16 @@ impl Editor {
             _ => self.normal(app, key),
         }
         Ok(false)
+    }
+
+    fn discard(&mut self, app: &mut App) -> bool {
+        if self.discard_armed {
+            app.notice = "Editor closed without saving; parked draft unchanged".into();
+            return true;
+        }
+        self.discard_armed = true;
+        app.notice = "Press Ctrl+x again to close without saving".into();
+        false
     }
 
     fn normal(&mut self, app: &mut App, key: KeyEvent) {
@@ -176,12 +198,14 @@ impl Editor {
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.discard_armed = false;
         if self.insert {
             self.fields[self.index].paste(text);
         }
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent) {
+        self.discard_armed = false;
         let pos = Position::new(mouse.column, mouse.row);
         let Some(i) = self
             .fields
@@ -207,25 +231,34 @@ impl Editor {
 
     fn updated(&self) -> Document {
         let mut result = self.document.clone();
-        let value = |i: usize| self.fields[i].value();
+        // The editor's safe display projection is never written back for untouched fields.
+        let value = |i: usize| self.fields[i].edited_value();
+        let trimmed = |i| value(i).map(|text| text.trim().to_owned());
+        let tags = |i| value(i).map(|text| parse_tags(&text));
         match &mut result {
             Document::Item(Draft::Snippet(_, snippet)) => {
-                snippet.title = value(0).trim().to_owned();
-                snippet.tags = parse_tags(&value(1));
-                snippet.body = value(2);
-                snippet.notes = value(3);
+                replace(&mut snippet.title, trimmed(0));
+                replace(&mut snippet.tags, tags(1));
+                replace(&mut snippet.body, value(2));
+                replace(&mut snippet.notes, value(3));
             }
             Document::Item(Draft::Project(_, project)) => {
-                project.title = value(0).trim().to_owned();
-                project.notes = value(1);
+                replace(&mut project.title, trimmed(0));
+                replace(&mut project.notes, value(1));
             }
             Document::Context(_, context) => {
-                context.name = value(0).trim().to_owned();
-                context.tags = parse_tags(&value(1));
+                replace(&mut context.name, trimmed(0));
+                replace(&mut context.tags, tags(1));
             }
-            Document::Scratch(text) => *text = value(0),
+            Document::Scratch(text) => replace(text, value(0)),
         }
         result
+    }
+}
+
+fn replace<T>(target: &mut T, edited: Option<T>) {
+    if let Some(edited) = edited {
+        *target = edited;
     }
 }
 

@@ -1,3 +1,5 @@
+mod review;
+
 use super::{App, app::Pane, modal::Modal, view};
 use anyhow::Result;
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
@@ -195,6 +197,10 @@ fn archived_draft_destination_is_rejected_at_save() -> Result<()> {
     assert!(app.notice.contains("destination is archived"));
     assert!(app.modal.is_some() && app.data().draft.is_some());
     assert!(app.data().snippets.is_empty());
+    app.key(KeyEvent::new(K::Char('x'), M::CONTROL));
+    assert!(app.modal.is_some());
+    app.key(KeyEvent::new(K::Char('x'), M::CONTROL));
+    assert!(app.modal.is_none() && app.data().draft.is_some());
     Ok(())
 }
 

@@ -229,7 +229,7 @@ fn draw_right(frame: &mut Frame<'_>, app: &mut App, areas: [Rect; 2]) {
         .collect();
     if entries.is_empty() {
         frame.render_widget(
-            Paragraph::new("No matching revisions").block(panel(" History ", focused)),
+            Paragraph::new(app.history_placeholder()).block(panel(" History ", focused)),
             areas[1],
         );
     } else {

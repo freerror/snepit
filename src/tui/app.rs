@@ -1,4 +1,4 @@
-use super::{keys::Motion, modal::Modal};
+use super::{history::HistoryLoad, keys::Motion, modal::Modal};
 use crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, widgets::ListState};
 use snepit::{
@@ -22,6 +22,8 @@ pub enum Pane {
 }
 
 pub struct App {
+    // Drop (cancel and join) the worker before releasing the vault's session lock.
+    pub(super) history_load: HistoryLoad,
     pub vault: Vault,
     pub filter: Filter,
     pub project_search: String,
@@ -58,6 +60,7 @@ impl App {
             snippets: Vec::new(),
             versions: Vec::new(),
             history_for: None,
+            history_load: HistoryLoad::default(),
             shown: Vec::new(),
             left: ListState::default(),
             middle: ListState::default(),
@@ -145,17 +148,24 @@ impl App {
         self.sync_history();
     }
 
+    pub(super) fn history_is_current(&self) -> bool {
+        self.snippet_id() == self.history_for
+    }
+
     pub fn sync_history(&mut self) {
-        let selected = self.snippet_id();
-        if selected == self.history_for {
+        if self.history_is_current() {
             return;
         }
-        self.history_for = selected;
+        self.history_for = None;
         self.versions.clear();
-        if let Some(id) = selected {
-            match self.vault.history(id) {
-                Ok(versions) => self.versions = versions,
-                Err(error) => self.notice = format!("History unavailable: {error:#}"),
+        if let Some(id) = self.snippet_id() {
+            match self.vault.cached_history(id) {
+                Ok(Some(versions)) => {
+                    self.history_for = Some(id);
+                    self.versions = versions;
+                }
+                Ok(None) => {}
+                Err(error) => self.history_failed(format_args!("{error:#}")),
             }
         }
         self.right.select(None);

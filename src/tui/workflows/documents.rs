@@ -180,10 +180,7 @@ impl App {
                     live.notes = item.notes;
                     selected = Some(id);
                 }
-                Draft::Snippet(None, item) => {
-                    data.check_active_destination(item.project)?;
-                    selected = Some(data.add_snippet(item));
-                }
+                Draft::Snippet(None, item) => selected = Some(data.add_snippet(item)),
                 Draft::Project(Some(id), item) => {
                     let live = data
                         .projects
@@ -193,7 +190,6 @@ impl App {
                     live.notes = item.notes;
                 }
                 Draft::Project(None, item) => {
-                    data.check_active_destination(item.parent)?;
                     data.add_project(item);
                 }
             }

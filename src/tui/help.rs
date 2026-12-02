@@ -16,7 +16,8 @@ SCOPES       w project picker (e edit, v preview)  •  c context picker (a add,
 HISTORY      H focus history  •  Enter/v preview  •  x compare with current  •  R restore body
              Restore appends a revision; delete is not a secure erase of history.
 EDITOR       i insert  •  a append  •  Tab/Shift+Tab fields  •  Ctrl+s save
-             Esc exits insert; Esc in normal parks changes. U resume, X discard.
+             Esc exits insert; Esc in normal parks item changes. U resume, X discard.
+             Ctrl+x twice closes without saving (does not discard a parked draft).
              Insert: Enter newline; Ctrl+z/y undo/redo. Normal: u/Ctrl+r, y copy, d clear.
 SCRATCH      \\ focus scratch  •  Ctrl+s save  •  Esc normal, save/unfocus, then close.
 GENERAL      u undo / Ctrl+r redo session changes (adds history)

@@ -2,7 +2,7 @@ use crate::model::{Collection, Id, Snippet};
 use anyhow::{Context, Result, ensure};
 use git2::{Commit, ErrorCode, Oid, Repository, RepositoryInitOptions, Signature};
 use serde::{Deserialize, Serialize};
-use std::{cell::OnceCell, path::Path};
+use std::{cell::OnceCell, fs::File, path::Path};
 use zeroize::Zeroizing;
 
 mod history;
@@ -13,8 +13,8 @@ mod sql;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 mod undo;
-pub use history::Revision;
 use history::{ActivityMap, Index, changes, read_activity};
+pub use history::{HistoryJob, PreparedHistory, Revision};
 use undo::SessionHistory;
 
 const BRANCH: &str = "refs/heads/vault";
@@ -37,6 +37,7 @@ pub struct Vault {
     snapshot: Snapshot,
     index: OnceCell<Index>,
     session: SessionHistory,
+    _lock: File,
 }
 
 impl Vault {
@@ -54,6 +55,7 @@ impl Vault {
             "Choose a strong passphrase of at least 12 characters"
         );
         let staging = platform::stage(path)?;
+        let lock = platform::lock(staging.path())?;
         let mut options = RepositoryInitOptions::new();
         options
             .bare(true)
@@ -70,6 +72,7 @@ impl Vault {
             snapshot: Snapshot::default(),
             index: OnceCell::from(Index::default()),
             session: SessionHistory::default(),
+            _lock: lock,
         };
         before_first_save()?;
         vault.save(Collection::default(), None)?;
@@ -79,7 +82,7 @@ impl Vault {
     }
 
     pub fn open(path: &Path, secret: Zeroizing<String>) -> Result<Self> {
-        platform::check_private(path)?;
+        let lock = platform::lock(path)?;
         let repo = Repository::open_bare(path).context("Not a snepit bare Git vault")?;
         let head = branch_tip(&repo)?.context("Vault has no committed snapshot")?;
         let snapshot = read_snapshot(&repo, &secret, &repo.find_commit(head)?)?;
@@ -91,6 +94,7 @@ impl Vault {
             snapshot,
             index: OnceCell::new(),
             session: SessionHistory::default(),
+            _lock: lock,
         })
     }
 
@@ -105,6 +109,7 @@ impl Vault {
         if &next == self.collection() {
             return Ok(());
         }
+        next.validate_new_destinations(self.collection())?;
         self.save_edit(next, None)
     }
 
@@ -118,6 +123,10 @@ impl Vault {
     }
 
     pub fn restore_body(&mut self, revision: &Revision) -> Result<()> {
+        ensure!(
+            !matches!(&self.collection().draft, Some(crate::model::Draft::Snippet(Some(id), _)) if *id == revision.snippet),
+            "Resume or discard the affected draft before restoring content"
+        );
         let body = self.version(revision)?.body;
         let mut next = self.collection().clone();
         let current = next

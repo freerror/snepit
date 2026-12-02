@@ -1,5 +1,5 @@
 use super::{BLOB, Vault, history::Activity, sql, write_commit};
-use crate::model::{Draft, Snippet};
+use crate::model::{Draft, Project, Snippet};
 use anyhow::{Context, Result, bail};
 use git2::{Oid, Repository, Signature};
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -131,6 +131,83 @@ fn legacy_history_rebuilds_and_corrupt_checkpoint_is_disposable() -> Result<()> 
         history.iter().map(|r| r.hash()).collect::<Vec<_>>()
     );
     assert_eq!(vault.version(&rebuilt[1])?.body, "legacy");
+    Ok(())
+}
+
+#[test]
+fn core_rejects_creations_in_archived_projects() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut vault = Vault::init(&temp.path().join("vault"), key())?;
+    let mut parent = 0;
+    vault.update(|data| {
+        parent = data.add_project(Project {
+            title: "Old project".into(),
+            archived: true,
+            ..Project::default()
+        });
+        Ok(())
+    })?;
+    let head = vault.head;
+    let snippet_error = vault
+        .update(|data| {
+            data.add_snippet(Snippet {
+                title: "Misfiled".into(),
+                project: Some(parent),
+                ..Snippet::default()
+            });
+            Ok(())
+        })
+        .unwrap_err();
+    let project_error = vault
+        .update(|data| {
+            data.add_project(Project {
+                title: "Child".into(),
+                parent: Some(parent),
+                ..Project::default()
+            });
+            Ok(())
+        })
+        .unwrap_err();
+    for error in [snippet_error, project_error] {
+        assert!(error.to_string().contains("destination is archived"));
+    }
+    assert_eq!(vault.head, head);
+    assert!(vault.collection().snippets.is_empty());
+    assert_eq!(vault.collection().projects.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn core_restore_respects_the_affected_parked_draft() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut vault = Vault::init(&temp.path().join("vault"), key())?;
+    let mut id = 0;
+    vault.update(|data| {
+        id = data.add_snippet(Snippet {
+            title: "Live".into(),
+            body: "first".into(),
+            ..Snippet::default()
+        });
+        Ok(())
+    })?;
+    let first = vault.history(id)?.remove(0);
+    vault.update(|data| {
+        let snippet = data.snippets.get_mut(&id).unwrap();
+        snippet.body = "second".into();
+        data.draft = Some(Draft::Snippet(Some(id), snippet.clone()));
+        Ok(())
+    })?;
+    let head = vault.head;
+    assert!(
+        vault
+            .restore_body(&first)
+            .unwrap_err()
+            .to_string()
+            .contains("affected draft")
+    );
+    assert_eq!(vault.head, head);
+    assert_eq!(vault.collection().snippets[&id].body, "second");
+    assert!(vault.collection().draft.is_some());
     Ok(())
 }
 

@@ -122,7 +122,6 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault");
     let mut writer = Vault::init(&path, key(KEY))?;
-    let mut stale = Vault::open(&path, key(KEY))?;
     let mut parent = 0;
     let mut child = 0;
     writer.update(|data| {
@@ -138,15 +137,6 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
         Ok(())
     })?;
     assert!(
-        stale
-            .update(|data| {
-                data.scratch = "stale overwrite".into();
-                Ok(())
-            })
-            .is_err()
-    );
-    assert!(stale.collection().scratch.is_empty());
-    assert!(
         writer
             .update(|data| {
                 data.projects.get_mut(&parent).unwrap().parent = Some(child);
@@ -155,9 +145,34 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
             .is_err()
     );
     assert!(writer.update(|data| data.delete_project(parent)).is_err());
+    advance_without_session_lock(&writer)?;
+    let error = writer
+        .update(|data| {
+            data.scratch = "stale overwrite".into();
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("changed on disk"));
+    assert!(writer.collection().scratch.is_empty());
+    drop(writer);
     let observed = Vault::open(&path, key(KEY))?;
     assert!(observed.collection().scratch.is_empty());
     assert_eq!(observed.collection().project_path(child), "Parent / Child");
+    Ok(())
+}
+
+fn advance_without_session_lock(vault: &Vault) -> Result<()> {
+    let snapshot = super::Snapshot {
+        collection: vault.collection().clone(),
+        parent: super::parent_hash(vault.head),
+        activity: Default::default(),
+    };
+    let bytes = super::sql::seal(vault.repo.path(), &vault.secret, &snapshot)?;
+    let signer = Signature::now("test", "test@localhost")?;
+    let id = super::write_commit(&vault.repo, vault.head, &bytes, &signer)?;
+    vault
+        .repo
+        .reference(super::BRANCH, id, true, "External Git write")?;
     Ok(())
 }
 

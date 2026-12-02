@@ -2,4 +2,4 @@
 pub mod model;
 pub mod query;
 mod store;
-pub use store::{Revision, Vault};
+pub use store::{HistoryJob, PreparedHistory, Revision, Vault};

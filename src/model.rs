@@ -221,6 +221,20 @@ impl Collection {
         Ok(())
     }
 
+    pub(crate) fn validate_new_destinations(&self, previous: &Self) -> Result<()> {
+        for (id, item) in &self.snippets {
+            if !previous.snippets.contains_key(id) {
+                self.check_active_destination(item.project)?;
+            }
+        }
+        for (id, item) in &self.projects {
+            if !previous.projects.contains_key(id) {
+                self.check_active_destination(item.parent)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Check a creation destination without relying on frontend filters.
     pub fn check_active_destination(&self, id: Option<Id>) -> Result<()> {
         self.check_project(id)?;

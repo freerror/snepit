@@ -1,13 +1,13 @@
 //! OS-specific vault permissions and publication. Unsupported platforms fail closed.
 use anyhow::Result;
-use std::path::Path;
+use std::{fs::File, path::Path};
 use tempfile::TempDir;
 
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
     use anyhow::{Context, ensure};
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
     use std::{fs, os::unix::fs::PermissionsExt};
 
     pub(in crate::store) fn stage(destination: &Path) -> Result<TempDir> {
@@ -38,7 +38,20 @@ mod imp {
         Ok(())
     }
 
-    pub(in crate::store) fn check_private(path: &Path) -> Result<()> {
+    pub(in crate::store) fn lock(path: &Path) -> Result<File> {
+        check_private(path)?;
+        // Lock the directory inode for the session. No lockfile to delete or go stale.
+        let directory = File::open(path)?;
+        match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(directory),
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                anyhow::bail!("Vault is already open; close the other Snepit session first")
+            }
+            Err(error) => Err(error).context("Could not exclusively lock the vault directory"),
+        }
+    }
+
+    fn check_private(path: &Path) -> Result<()> {
         let metadata =
             fs::symlink_metadata(path).context("Vault not found (run snepit init first)")?;
         ensure!(
@@ -62,9 +75,9 @@ mod imp {
         bail!("Private vault publication is currently supported only on Linux and WSL")
     }
 
-    pub(in crate::store) fn check_private(_: &Path) -> Result<()> {
+    pub(in crate::store) fn lock(_: &Path) -> Result<File> {
         bail!("Private vault directories are currently supported only on Linux and WSL")
     }
 }
 
-pub(super) use imp::{check_private, publish, stage};
+pub(super) use imp::{lock, publish, stage};

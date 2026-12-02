@@ -6,7 +6,7 @@ use crate::tui::{
 };
 use anyhow::{Context, Result, ensure};
 use similar::TextDiff;
-use snepit::model::{Draft, Id};
+use snepit::model::Id;
 
 impl App {
     pub fn target(&self) -> Result<Target> {
@@ -214,7 +214,7 @@ impl App {
     pub fn history_focus(&mut self) -> Result<()> {
         self.selected_snippet()?;
         self.focus = Pane::Right;
-        self.sync_history();
+        self.request_history();
         self.notice =
             "History: Enter preview  •  x compare to current  •  R restore content".into();
         Ok(())
@@ -248,12 +248,6 @@ impl App {
 
     pub fn confirm_restore(&mut self) -> Result<()> {
         let revision = self.revision().context("No version selected")?.clone();
-        if let Some(Draft::Snippet(Some(id), _)) = &self.data().draft {
-            ensure!(
-                Some(*id) != self.snippet_id(),
-                "Resume or discard the affected draft before restoring content"
-            );
-        }
         self.modal = Some(Modal::Confirm(
             format!(
                 "Restore content from {}? This adds a new revision.",

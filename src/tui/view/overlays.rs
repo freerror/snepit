@@ -76,9 +76,9 @@ fn draw_editor(frame: &mut Frame<'_>, editor: &mut Editor, area: Rect) {
     frame.render_widget(Clear, area);
     let [header, fields] = Layout::vertical([C::Length(1), C::Min(0)]).areas(area);
     let title = if editor.insert {
-        " INSERT · Tab fields · Esc normal · Ctrl+s save "
+        " INSERT · Ctrl+s save · Ctrl+x discard · Tab fields · Esc normal "
     } else {
-        " NORMAL · i insert · Tab fields · Esc back · Ctrl+s save "
+        " NORMAL · i insert · Ctrl+s save · Ctrl+x discard · Esc back "
     };
     frame.render_widget(
         Line::styled(title, Style::default().fg(Color::Cyan)),

@@ -1,6 +1,7 @@
 mod app;
 mod edit;
 mod help;
+mod history;
 mod keys;
 mod labels;
 mod modal;
@@ -18,7 +19,10 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 use snepit::Vault;
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    time::Duration,
+};
 
 struct RestoreTerminal;
 
@@ -47,8 +51,14 @@ pub fn run(vault: Vault) -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(vault);
     while !app.quit {
+        app.poll_history();
         let drawn = terminal.draw(|frame| view::draw(frame, &mut app))?;
         let usable = view::usable(drawn.area);
+        // Paint the first frame before scheduling a cold history scan.
+        app.start_history();
+        if app.history_loading() && !event::poll(Duration::from_millis(75))? {
+            continue;
+        }
         match event::read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 let quit = app.modal.is_none()

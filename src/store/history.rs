@@ -1,9 +1,10 @@
 use super::{Vault, read_snapshot, sql};
 use crate::model::{Collection, Id};
-use anyhow::{Context, Result};
-use git2::{Commit, Oid, Repository};
+use anyhow::{Context, Result, ensure};
+use git2::{Oid, Repository};
 use serde::{Deserialize, Deserializer, Serialize, de};
-use std::{collections::BTreeMap, fs, io::Write};
+use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
+use zeroize::Zeroizing;
 
 const CACHE: &str = "snepit-history.db";
 const CHECKPOINT_INTERVAL: usize = 32;
@@ -121,8 +122,13 @@ impl Index {
         Ok(())
     }
 
-    fn rebuild(vault: &Vault, head: Oid) -> Result<Self> {
-        let checkpoint = Self::load(&vault.repo, &vault.secret);
+    fn rebuild(
+        repo: &Repository,
+        secret: &str,
+        head: Oid,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
+        let checkpoint = Self::load(repo, secret);
         let base = checkpoint
             .as_ref()
             .and_then(|index| Oid::from_str(&index.head).ok());
@@ -132,6 +138,7 @@ impl Index {
         };
         let mut cursor = Some(head);
         while let Some(id) = cursor {
+            ensure!(!cancelled(), "History load cancelled");
             if Some(id) == base
                 && let Some(checkpoint) = checkpoint
             {
@@ -139,21 +146,18 @@ impl Index {
                     return Ok(checkpoint);
                 }
                 let index = index.extend_checkpoint(checkpoint);
-                index.cache(&vault.repo, &vault.secret);
+                index.cache(repo, secret);
                 return Ok(index);
             }
-            let commit = vault.repo.find_commit(id)?;
-            index.record(
-                id,
-                commit.time().seconds(),
-                &revision_activity(vault, &commit)?,
-            );
+            let commit = repo.find_commit(id)?;
+            let snapshot = read_snapshot(repo, secret, &commit)?;
+            index.record(id, commit.time().seconds(), &snapshot.activity);
             cursor = commit.parent_ids().next();
         }
         for entries in index.snippets.values_mut() {
             entries.reverse();
         }
-        index.cache(&vault.repo, &vault.secret);
+        index.cache(repo, secret);
         Ok(index)
     }
 
@@ -187,18 +191,59 @@ impl Index {
     }
 }
 
-fn revision_activity(vault: &Vault, commit: &Commit<'_>) -> Result<ActivityMap> {
-    if vault.head == Some(commit.id()) {
-        return Ok(vault.snapshot.activity.clone());
+/// An owned request for a specific immutable Git tip. Run it off the UI thread.
+pub struct HistoryJob {
+    path: PathBuf,
+    secret: Zeroizing<String>,
+    head: Oid,
+}
+
+pub struct PreparedHistory {
+    head: Oid,
+    index: Index,
+}
+
+impl HistoryJob {
+    pub fn run(self, cancelled: impl Fn() -> bool) -> Result<PreparedHistory> {
+        let repo = Repository::open_bare(&self.path)?;
+        let index = Index::rebuild(&repo, &self.secret, self.head, cancelled)?;
+        Ok(PreparedHistory {
+            head: self.head,
+            index,
+        })
     }
-    Ok(read_snapshot(&vault.repo, &vault.secret, commit)?.activity)
 }
 
 impl Vault {
+    pub fn history_job(&self) -> Option<HistoryJob> {
+        if self.index.get().is_some() {
+            return None;
+        }
+        Some(HistoryJob {
+            path: self.repo.path().to_path_buf(),
+            secret: self.secret.clone(),
+            head: self.head?,
+        })
+    }
+
+    pub fn accept_history(&self, history: PreparedHistory) {
+        if self.head == Some(history.head) {
+            let _ = self.index.set(history.index);
+        }
+    }
+
+    /// Return `None` if the index has not been prepared; never scan Git here.
+    pub fn cached_history(&self, snippet: Id) -> Result<Option<Vec<Revision>>> {
+        self.index
+            .get()
+            .map(|index| index.revisions(snippet))
+            .transpose()
+    }
+
     pub fn history(&self, snippet: Id) -> Result<Vec<Revision>> {
         if self.index.get().is_none() {
             let head = self.head.context("Vault has no committed snapshot")?;
-            let index = Index::rebuild(self, head)?;
+            let index = Index::rebuild(&self.repo, &self.secret, head, || false)?;
             let _ = self.index.set(index);
         }
         self.index
