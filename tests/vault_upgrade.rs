@@ -53,35 +53,80 @@ fn old_history_survives_new_writer() -> Result<()> {
     Ok(())
 }
 
+// Keep traces in the parent process's memory, not a second file on disk.
+const TRACE: &[&str] = &[
+    "-f",
+    "-qq",
+    "-yy",
+    "-xx",
+    "-z", // Only successful calls; SQLite probes for journals that don't exist.
+    "-s",
+    "1048576",
+    "-e",
+    "trace=open,creat,openat,openat2,write,pwrite64,writev,pwritev,pwritev2",
+];
+
 #[test]
 #[ignore = "requires strace with ptrace permission"]
 fn inspect_staging_writes() -> Result<()> {
-    // Keep the trace in the test process's memory, not a second file on disk.
-    let trace = std::process::Command::new("strace")
-        .args([
-            "-f",
-            "-qq",
-            "-yy",
-            "-xx",
-            "-s",
-            "1048576",
-            "-e",
-            "trace=write,pwrite64,writev,pwritev,pwritev2",
-        ])
+    let run = std::process::Command::new("strace")
+        .args(TRACE)
         .arg(std::env::current_exe()?)
         .args(["--exact", "old_history_survives_new_writer"])
         .output()?;
-    assert!(trace.status.success(), "traced compatibility test failed");
-    let writes = String::from_utf8(trace.stderr)?;
-    let hex = |s: &str| s.bytes().map(|b| format!("\\x{b:02x}")).collect::<String>();
+    assert!(run.status.success(), "traced compatibility test failed");
+    inspect_trace(&String::from_utf8(run.stderr)?);
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "tui")]
+#[ignore = "requires python3, a PTY and strace with ptrace permission"]
+fn inspect_cli_init_writes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("vault.git");
+    let run = std::process::Command::new("python3")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/prompt_fixture.py"
+        ))
+        .args([KEY, "strace"])
+        .args(TRACE)
+        .args([env!("CARGO_BIN_EXE_snepit"), "--vault"])
+        .arg(&path)
+        .arg("init")
+        .output()?;
+    assert!(run.status.success(), "CLI init or prompt driver failed");
+    inspect_trace(&String::from_utf8(run.stderr)?);
+    Vault::open(&path, Zeroizing::new(KEY.into()))?;
+    Ok(())
+}
+
+fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("\\x{b:02x}")).collect()
+}
+
+fn inspect_trace(trace: &str) {
     // Fail closed if no real snapshot page write was observed or data was abbreviated.
     let name = hex("/snapshot");
     assert!(
-        writes.lines().any(|line| line.contains("pwrite64(")
+        trace.lines().any(|line| line.contains("pwrite64(")
             && line.contains(&name)
             && line.len() > 4096 * 4)
     );
-    assert!(!writes.contains("\"..."), "truncated write buffer");
+    assert!(
+        trace
+            .lines()
+            .any(|line| line.contains("O_CREAT") && line.contains(&name)),
+        "did not observe staging database creation"
+    );
+    for sidecar in ["snapshot-journal", "snapshot-wal", "snapshot-shm"] {
+        assert!(
+            !trace.contains(&hex(sidecar)),
+            "unexpected staging file: {sidecar}"
+        );
+    }
+    assert!(!trace.contains("\"..."), "truncated write buffer");
     for marker in [
         KEY,
         CHANGED,
@@ -90,9 +135,8 @@ fn inspect_staging_writes() -> Result<()> {
         "SQLite format 3\0",
     ] {
         assert!(
-            !writes.contains(&hex(marker)),
+            !trace.contains(&hex(marker)),
             "clear fixture data in write trace"
         );
     }
-    Ok(())
 }
