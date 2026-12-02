@@ -106,7 +106,21 @@ impl Field {
         Ok(())
     }
 
+    fn select_all(&mut self) {
+        // TextArea::select_all jumps to (u16::MAX, u16::MAX), short of EOF for large fields.
+        self.text.move_cursor(C::Jump(0, 0));
+        self.text.start_selection();
+        self.text.move_cursor(C::Bottom);
+        self.text.move_cursor(C::End);
+    }
+
     pub fn insert(&mut self, key: KeyEvent) {
+        if matches!(
+            key.code,
+            K::Left | K::Right | K::Up | K::Down | K::Home | K::End
+        ) {
+            self.text.cancel_selection();
+        }
         if ctrl(key, 'z') && !key.modifiers.contains(M::SHIFT) {
             self.text.undo();
             return;
@@ -178,7 +192,11 @@ impl Editor {
             app.save_document(self.updated())?;
             return Ok(close);
         }
+        if matches!(key.code, K::Esc | K::Tab | K::BackTab) {
+            self.fields[self.index].text.cancel_selection();
+        }
         match key.code {
+            _ if self.insert && ctrl(key, 'a') => self.fields[self.index].select_all(),
             K::Esc if self.insert => self.insert = false,
             K::Esc => {
                 let updated = self.updated();
@@ -194,7 +212,7 @@ impl Editor {
             K::Char('d') if key.modifiers.is_empty() => {
                 let field = &mut self.fields[self.index];
                 field.ensure_editable()?;
-                field.text.select_all();
+                field.select_all();
                 field.text.cut();
             }
             K::Char('r') if key.modifiers.is_empty() => {
@@ -270,6 +288,7 @@ impl Editor {
         };
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
+                self.fields[self.index].text.cancel_selection();
                 self.index = i;
                 let r = self.fields[i].rect;
                 self.fields[i].text.move_cursor(C::Jump(

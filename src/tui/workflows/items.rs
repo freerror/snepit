@@ -127,6 +127,26 @@ impl App {
         Ok(())
     }
 
+    pub fn copy_text(&mut self, text: String) {
+        // Terminals have different OSC 52 limits. P can still paste a large snippet internally.
+        if text.len() > 60_000 {
+            self.notice =
+                "Too large for terminal clipboard (P still works after snippet copy)".into();
+        } else {
+            self.clipboard = Some(text);
+            self.notice = "Copy sent to terminal clipboard (requires OSC 52 support)".into();
+        }
+    }
+
+    pub fn copy_visible(&mut self) -> Result<()> {
+        match &self.modal {
+            Some(Modal::Preview(preview)) => self.copy_text(preview.body.clone()),
+            None => return self.copy_snippet(),
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub fn copy_snippet(&mut self) -> Result<()> {
         let item = self.snippet().context("No snippet selected")?.clone();
         let body = item.body.clone();

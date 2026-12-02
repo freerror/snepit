@@ -72,7 +72,7 @@
 - *Decided*: `r` archives or restores the selected snippet or project.
 - *Decided*: `D` deletes the selected snippet or project following confirmation.
 - *Decided*: `b` marks individual snippets and `B` opens batch actions.
-- *Decided*: `y` copies the selected snippet's content and `Y` copies the visible snippet list.
+- *Decided*: `y` or the top-right `[Copy]` button copies the selected snippet's content (the displayed version in a preview). `Y` copies the visible snippet list.
 - *Decided*: `↑` and `↓` or `j` and `k` navigate items within the active pane.
 - *Decided*: `gg` and `G` navigate to the first and last items respectively.
 - *Decided*: `tab` cycles through panes, while `h` and `l` move focus left and right.
@@ -97,7 +97,7 @@
 - *Decided*: Forms use `i` to enter edit mode and `ctrl+s` to save.
 - *Decided*: Snippet and notes editors use `enter` to insert a newline and `ctrl+s` to save.
 - Bracketed terminal paste inserts into the focused editor field in either mode. Content, notes and scratch keep tabs, spacing and line breaks. New fields use LF; existing fields keep their uniform LF, CRLF or CR convention. Fields with mixed endings or non-displayable controls are read-only to avoid changing stored text. A paste the field cannot represent is rejected without changing it.
-- *Decided*: Editor edit mode uses `ctrl+z` to undo and `ctrl+y` or `ctrl+shift+z` to redo.
+- *Decided*: In edit mode, `ctrl+a` selects all text in the focused field. `ctrl+z` undoes and `ctrl+y` or `ctrl+shift+z` redoes edits.
 - *Decided*: Editor normal mode uses `gg` and `G` to navigate to either end, `i` to edit and `a` to append.
 - *Decided*: Editor normal mode uses `u` and `ctrl+r` to undo and redo.
 - *Decided*: Editor normal mode uses `y` to copy content, `d` to clear content and `esc` to return.

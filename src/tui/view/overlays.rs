@@ -12,7 +12,7 @@ use ratatui::{
     widgets::{Block, Clear, List, ListItem, Paragraph, Wrap},
 };
 
-pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect) {
+pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect) -> Rect {
     let area = body.inner(ratatui::layout::Margin {
         horizontal: 2,
         vertical: 0,
@@ -20,7 +20,7 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect) {
     match modal {
         Modal::Editor(editor) => draw_editor(frame, editor, area),
         Modal::Picker(picker) => draw_picker(frame, picker, area),
-        Modal::Preview(preview) => draw_preview(frame, preview, area),
+        Modal::Preview(preview) => return draw_preview(frame, preview, area),
         Modal::Prompt(_, field) => {
             let rect = centered(area, 4);
             let [input, hint] = Layout::vertical([C::Length(3), C::Length(1)]).areas(rect);
@@ -39,6 +39,7 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect) {
             );
         }
     }
+    Rect::ZERO
 }
 
 fn centered(area: Rect, height: u16) -> Rect {
@@ -130,7 +131,7 @@ fn draw_picker(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
     );
 }
 
-fn draw_preview(frame: &mut Frame<'_>, preview: &mut Preview, area: Rect) {
+fn draw_preview(frame: &mut Frame<'_>, preview: &mut Preview, area: Rect) -> Rect {
     frame.render_widget(Clear, area);
     let [body, footer] = Layout::vertical([C::Min(1), C::Length(1)]).areas(area);
     preview.visible_rows = body.height.saturating_sub(2).max(1);
@@ -150,4 +151,5 @@ fn draw_preview(frame: &mut Frame<'_>, preview: &mut Preview, area: Rect) {
         Line::from(" j/k scroll  ·  h/l pan  ·  gg/G ends  ·  y copy  ·  Esc close"),
         footer,
     );
+    super::draw_copy(frame, body)
 }

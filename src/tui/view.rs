@@ -20,6 +20,7 @@ pub fn usable(area: Rect) -> bool {
 }
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
+    app.copy_button = Rect::ZERO;
     let area = frame.area();
     if !usable(area) {
         app.lists = [Rect::ZERO; 3];
@@ -43,8 +44,19 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         footer,
     );
     if let Some(modal) = &mut app.modal {
-        overlays::draw(frame, modal, body);
+        app.copy_button = overlays::draw(frame, modal, body);
+    } else if app.snippet_id().is_some() {
+        app.copy_button = draw_copy(frame, app.lists[1]);
     }
+}
+
+/// Draw on the top border, leaving its right corner intact. Only the label is clickable.
+fn draw_copy(frame: &mut Frame<'_>, panel: Rect) -> Rect {
+    const LABEL: &str = "[Copy]";
+    let width = LABEL.len() as u16;
+    let rect = Rect::new(panel.right() - 1 - width, panel.y, width, 1);
+    frame.render_widget(Line::styled(LABEL, Style::default().fg(Color::Cyan)), rect);
+    rect
 }
 
 fn draw_header(frame: &mut Frame<'_>, app: &App, rect: Rect) {
