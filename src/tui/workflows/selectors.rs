@@ -27,7 +27,7 @@ impl App {
             PromptKind::History => self.right_search.clone(),
         };
         let mut field = Field::new(kind.label(), &value, false);
-        field.text.move_cursor(tui_textarea::CursorMove::End);
+        field.text.move_cursor(ratatui_textarea::CursorMove::End);
         self.modal = Some(Modal::Prompt(kind, Box::new(field)));
     }
 

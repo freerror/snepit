@@ -12,8 +12,8 @@ use ratatui::{
     layout::{Position, Rect},
     style::Style,
 };
+use ratatui_textarea::{CursorMove as C, TextArea};
 use snepit::model::{Context, Draft, parse_tags};
-use tui_textarea::{CursorMove as C, TextArea};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Document {

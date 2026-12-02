@@ -1,0 +1,32 @@
+# Release policy for the supported Linux/WSL CLI.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[bans]
+multiple-versions = "warn"
+
+[licenses]
+allow = ["Apache-2.0", "BSD-3-Clause", "MIT", "Unicode-3.0", "Zlib"]
+
+[licenses.private]
+ignore = true
+
+# sqlcipher/sqlcipher.c contains SQLite's public-domain blessing;
+# sqlcipher/LICENSE-libtomcrypt covers the unused fallback (public domain/WTFPL).
+# For redistribution, retain the wrapper's LICENSE (MIT) and reproduce the
+# sqlcipher/LICENSE-sqlcipher BSD notice, conditions and disclaimer with binaries.
+# This exception is not permission to omit notices. Review on upgrade.
+[[licenses.exceptions]]
+crate = "sqlcipher-src@420.0.0"
+allow = ["blessing", "WTFPL"]
