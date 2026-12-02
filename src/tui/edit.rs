@@ -114,13 +114,12 @@ impl Field {
         self.text.move_cursor(C::End);
     }
 
+    fn navigate(&mut self, motion: C) {
+        self.text.cancel_selection();
+        self.text.move_cursor(motion);
+    }
+
     pub fn insert(&mut self, key: KeyEvent) {
-        if matches!(
-            key.code,
-            K::Left | K::Right | K::Up | K::Down | K::Home | K::End
-        ) {
-            self.text.cancel_selection();
-        }
         if ctrl(key, 'z') && !key.modifiers.contains(M::SHIFT) {
             self.text.undo();
             return;
@@ -130,12 +129,12 @@ impl Field {
             return;
         }
         match key.code {
-            K::Left => self.text.move_cursor(C::Back),
-            K::Right => self.text.move_cursor(C::Forward),
-            K::Up => self.text.move_cursor(C::Up),
-            K::Down => self.text.move_cursor(C::Down),
-            K::Home => self.text.move_cursor(C::Head),
-            K::End => self.text.move_cursor(C::End),
+            K::Left => self.navigate(C::Back),
+            K::Right => self.navigate(C::Forward),
+            K::Up => self.navigate(C::Up),
+            K::Down => self.navigate(C::Down),
+            K::Home => self.navigate(C::Head),
+            K::End => self.navigate(C::End),
             K::Backspace => {
                 self.text.delete_char();
             }
@@ -296,8 +295,8 @@ impl Editor {
                     mouse.column.saturating_sub(r.x + 1),
                 ));
             }
-            MouseEventKind::ScrollUp => self.fields[i].text.move_cursor(C::Up),
-            MouseEventKind::ScrollDown => self.fields[i].text.move_cursor(C::Down),
+            MouseEventKind::ScrollUp => self.fields[i].navigate(C::Up),
+            MouseEventKind::ScrollDown => self.fields[i].navigate(C::Down),
             _ => {}
         }
     }

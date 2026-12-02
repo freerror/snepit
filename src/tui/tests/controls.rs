@@ -30,6 +30,32 @@ fn select_all_replaces_only_the_focused_field() -> Result<()> {
 }
 
 #[test]
+fn wheel_navigation_after_select_all_inserts_paste_at_the_new_cursor() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    press(&mut app, "aiTitle");
+    key(&mut app, K::Tab);
+    key(&mut app, K::Tab);
+    app.paste("one\ntwo\nend");
+    select_all(&mut app);
+    let mut terminal = Terminal::new(TestBackend::new(60, 20))?;
+    terminal.draw(|f| view::draw(f, &mut app))?;
+    let Some(Modal::Editor(editor)) = &app.modal else {
+        panic!("expected editor")
+    };
+    let field = editor.fields[editor.index].rect;
+    mouse(
+        &mut app,
+        Position::new(field.x + 1, field.y + 1),
+        MouseEventKind::ScrollUp,
+    );
+    app.paste("!");
+    save(&mut app);
+    assert_eq!(app.snippet().unwrap().body, "one\ntwo!\nend");
+    Ok(())
+}
+
+#[test]
 fn select_all_includes_the_end_of_long_lines() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
@@ -46,13 +72,15 @@ fn select_all_includes_the_end_of_long_lines() -> Result<()> {
 
 fn button(app: &mut App, width: u16) -> Result<Option<Position>> {
     let mut terminal = Terminal::new(TestBackend::new(width, 20))?;
-    let frame = terminal.draw(|f| view::draw(f, app))?;
+    terminal.draw(|f| view::draw(f, app))?;
+    // The backend sees only cells actually emitted, not cells under a wide glyph.
+    let buffer = terminal.backend().buffer();
     for y in 0..20 {
         for x in 0..width.saturating_sub(5) {
             if "[Copy]"
                 .chars()
                 .enumerate()
-                .all(|(i, c)| frame.buffer[(x + i as u16, y)].symbol().starts_with(c))
+                .all(|(i, c)| buffer[(x + i as u16, y)].symbol().starts_with(c))
             {
                 return Ok(Some(Position::new(x, y)));
             }
@@ -99,7 +127,8 @@ fn preview_button_copies_its_original_body_not_the_current_snippet() -> Result<(
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     create_snippet(&mut app, "Example", "new body");
     let body = "old\r\n\tbody\n";
-    app.modal = Some(Modal::preview("revision", body.into()));
+    // At width 60 a full-width glyph would straddle the opening '[' without clipping.
+    app.modal = Some(Modal::preview(&"界".repeat(64), body.into()));
     for width in [60, 100] {
         let pos = button(&mut app, width)?.unwrap();
         assert_eq!(pos.x, width - 9);

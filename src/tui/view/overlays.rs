@@ -143,7 +143,7 @@ fn draw_preview(frame: &mut Frame<'_>, preview: &mut Preview, area: Rect) -> Rec
     preview.row = usize::from(preview.row).min(max) as u16;
     frame.render_widget(
         Paragraph::new(displayed)
-            .block(Block::bordered().title(format!(" {} ", preview.title)))
+            .block(Block::bordered())
             .scroll((preview.row, preview.col)),
         body,
     );
@@ -151,5 +151,9 @@ fn draw_preview(frame: &mut Frame<'_>, preview: &mut Preview, area: Rect) -> Rec
         Line::from(" j/k scroll  ·  h/l pan  ·  gg/G ends  ·  y copy  ·  Esc close"),
         footer,
     );
-    super::draw_copy(frame, body)
+    let button = super::draw_copy(frame, body);
+    let left = body.x + 1;
+    let title = Rect::new(left, body.y, button.x - left, 1);
+    frame.render_widget(Line::from(format!(" {} ", preview.title)), title);
+    button
 }
