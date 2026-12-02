@@ -14,6 +14,7 @@ def expect(fd, marker):
     received = bytearray()
     while marker not in received:
         received.extend(os.read(fd, 4096))
+    return received
 
 
 def paste(text):
@@ -38,8 +39,14 @@ def run(binary, vault, body, notes):
         while termios.tcgetattr(fd)[3] & termios.ECHO:
             time.sleep(0.005)
         os.write(fd, b"PTY fixture only\n")
-        expect(fd, b"\x1b[?2004h")  # terminal has been asked for bracketed paste
-        os.write(fd, b"aiExample\t\t" + paste(body) + b"\t" + paste(notes) + b"\x13q")
+        modes = expect(fd, b"\x1b[?2004h")
+        assert b"\x1b[?1002h" in modes and b"\x1b[?1006h" in modes
+        assert b"\x1b[?1003h" not in modes  # never subscribe to hover
+        os.write(fd, b"aiExample\t\t" + paste(body) + b"\t" + paste(notes) + b"\x13v")
+        # In the preview the first line begins at column 4 with two spaces then 'fn'.
+        os.write(fd, b"\x1b[<0;6;4M\x1b[<32;7;4M\x1b[<0;7;4m")
+        expect(fd, b"\x1b]52;c;Zm4=\x1b\\")  # OSC 52 payload decodes to 'fn'
+        os.write(fd, b"qq")
         expect(fd, b"\x1b[?2004l")  # drain redraws through normal terminal teardown
         _, status = os.waitpid(pid, 0)
     except BaseException:

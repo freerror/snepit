@@ -55,7 +55,7 @@ impl App {
         self.history_load.worker.is_some()
     }
 
-    pub fn poll_history(&mut self) {
+    pub fn poll_history(&mut self) -> bool {
         if self
             .history_load
             .worker
@@ -63,7 +63,9 @@ impl App {
             .is_some_and(|worker| worker.is_finished())
         {
             self.finish_history();
+            return true;
         }
+        false
     }
 
     pub(super) fn finish_history(&mut self) {

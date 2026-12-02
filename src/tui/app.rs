@@ -1,5 +1,5 @@
 use super::{history::HistoryLoad, keys::Motion, modal::Modal};
-use crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
+use crossterm::event::KeyEvent;
 use ratatui::{layout::Rect, widgets::ListState};
 use snepit::{
     Revision, Vault,
@@ -39,6 +39,7 @@ pub struct App {
     pub right: ListState,
     pub lists: [Rect; 3],
     pub copy_button: Rect,
+    pub pointer: super::mouse::Pointer,
     pub modal: Option<Modal>,
     pub notice: String,
     pub copied: Option<Snippet>,
@@ -68,6 +69,7 @@ impl App {
             right: ListState::default(),
             lists: [Rect::ZERO; 3],
             copy_button: Rect::ZERO,
+            pointer: Default::default(),
             modal: None,
             notice: "w then a: add project  •  Alt+p shortcut".into(),
             copied: None,
@@ -199,6 +201,7 @@ impl App {
     }
 
     pub fn key(&mut self, key: KeyEvent) {
+        self.pointer.cancel();
         let result = if let Some(mut modal) = self.modal.take() {
             let result = modal.key(self, key);
             if !matches!(result, Ok(true)) {
@@ -214,6 +217,7 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.pointer.cancel();
         if let Some(modal) = &mut self.modal
             && let Err(error) = modal.paste(text)
         {
@@ -230,35 +234,7 @@ impl App {
         self.sync_history();
     }
 
-    pub fn mouse(&mut self, mouse: MouseEvent) {
-        let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
-        if mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
-            && self.copy_button.contains(pos)
-        {
-            if let Err(error) = self.copy_visible() {
-                self.notice = error.to_string();
-            }
-            return;
-        }
-        if let Some(modal) = &mut self.modal {
-            modal.mouse(mouse);
-            return;
-        }
-        let Some(index) = self.lists.iter().position(|rect| rect.contains(pos)) else {
-            return;
-        };
-        self.focus = [Pane::Left, Pane::Middle, Pane::Right][index];
-        match mouse.kind {
-            MouseEventKind::ScrollUp => self.move_in_pane(Motion::Prev),
-            MouseEventKind::ScrollDown => self.move_in_pane(Motion::Next),
-            MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
-                self.click(index, mouse.row)
-            }
-            _ => {}
-        }
-    }
-
-    fn click(&mut self, index: usize, row: u16) {
+    pub(super) fn click(&mut self, index: usize, row: u16) {
         let Some(relative) = row.checked_sub(self.lists[index].y + 1) else {
             return;
         };

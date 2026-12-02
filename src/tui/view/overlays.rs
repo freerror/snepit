@@ -2,6 +2,7 @@ use crate::tui::{
     edit::{Editor, Field},
     line,
     modal::{Confirm, Modal, Picker, Preview, Target},
+    mouse::Pointer,
     safe,
 };
 use ratatui::{
@@ -12,20 +13,30 @@ use ratatui::{
     widgets::{Block, Clear, List, ListItem, Paragraph, Wrap},
 };
 
-pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect) -> Rect {
+pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect, pointer: &mut Pointer) -> Rect {
     let area = body.inner(ratatui::layout::Margin {
         horizontal: 2,
         vertical: 0,
     });
     match modal {
-        Modal::Editor(editor) => draw_editor(frame, editor, area),
-        Modal::Picker(picker) => draw_picker(frame, picker, area),
-        Modal::Preview(preview) => return draw_preview(frame, preview, area),
+        Modal::Editor(editor) => {
+            draw_editor(frame, editor, area);
+            for field in &editor.fields {
+                pointer.register(field.rect);
+            }
+        }
+        Modal::Picker(picker) => {
+            let items = draw_picker(frame, picker, area);
+            pointer.register(picker.query.rect);
+            pointer.register(items);
+        }
+        Modal::Preview(preview) => return draw_preview(frame, preview, area, pointer),
         Modal::Prompt(_, field) => {
             let rect = centered(area, 4);
             let [input, hint] = Layout::vertical([C::Length(3), C::Length(1)]).areas(rect);
             frame.render_widget(Clear, rect);
             draw_field(frame, field, input, true);
+            pointer.register(input);
             frame.render_widget(Line::from(" Enter apply  ·  Esc cancel"), hint);
         }
         Modal::Confirm(message, action) => draw_confirm(frame, centered(area, 7), message, action),
@@ -127,7 +138,7 @@ fn draw_editor(frame: &mut Frame<'_>, editor: &mut Editor, area: Rect) {
     }
 }
 
-fn draw_picker(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
+fn draw_picker(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) -> Rect {
     frame.render_widget(Clear, area);
     let [search, items, hint] =
         Layout::vertical([C::Length(3), C::Min(1), C::Length(1)]).areas(area);
@@ -157,11 +168,18 @@ fn draw_picker(frame: &mut Frame<'_>, picker: &mut Picker, area: Rect) {
         }),
         hint,
     );
+    items
 }
 
-fn draw_preview(frame: &mut Frame<'_>, preview: &mut Preview, area: Rect) -> Rect {
+fn draw_preview(
+    frame: &mut Frame<'_>,
+    preview: &mut Preview,
+    area: Rect,
+    pointer: &mut Pointer,
+) -> Rect {
     frame.render_widget(Clear, area);
     let [body, footer] = Layout::vertical([C::Min(1), C::Length(1)]).areas(area);
+    pointer.register(body);
     preview.visible_rows = body.height.saturating_sub(2).max(1);
     let displayed = safe(&preview.body).replace('\t', "    ");
     let max = displayed

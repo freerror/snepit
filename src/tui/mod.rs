@@ -5,6 +5,7 @@ mod history;
 mod keys;
 mod labels;
 mod modal;
+mod mouse;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -17,7 +18,7 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute, terminal,
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::{Terminal, backend::CrosstermBackend, buffer::Buffer};
 use snepit::Vault;
 use std::{
     io::{self, Write},
@@ -45,32 +46,31 @@ pub fn run(vault: Vault) -> Result<()> {
     execute!(
         io::stdout(),
         terminal::EnterAlternateScreen,
-        event::EnableMouseCapture,
+        // Crossterm's EnableMouseCapture also requests hover (1003). Linux/WSL
+        // terminals only need button tracking (1002) and SGR coordinates (1006).
+        crossterm::style::Print("\x1b[?1002h\x1b[?1006h"),
         event::EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(vault);
     while !app.quit {
-        app.poll_history();
         let drawn = terminal.draw(|frame| view::draw(frame, &mut app))?;
-        let usable = view::usable(drawn.area);
         // Paint the first frame before scheduling a cold history scan.
+        let loading = app.history_loading();
         app.start_history();
-        if app.history_loading() && !event::poll(Duration::from_millis(75))? {
+        if !loading && app.history_loading() {
             continue;
         }
-        match event::read()? {
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
-                let quit = app.modal.is_none()
-                    && (key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::NONE
-                        || keys::ctrl(key, 'c'));
-                if usable || quit {
-                    app.key(key);
-                }
+        loop {
+            if app.poll_history() {
+                break;
             }
-            Event::Paste(text) if usable => app.paste(&text),
-            Event::Mouse(mouse) if usable => app.mouse(mouse),
-            _ => {}
+            if app.history_loading() && !event::poll(Duration::from_millis(75))? {
+                continue;
+            }
+            if read_input(&mut app, drawn.buffer)? {
+                break;
+            }
         }
         if app.redraw {
             terminal.clear()?;
@@ -87,6 +87,42 @@ pub fn run(vault: Vault) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A burst of held motion only changes highlight colors, not the hit map or text.
+/// Paint the latest endpoint rather than laying out the vault for each queued cell.
+fn read_input(app: &mut App, screen: &Buffer) -> Result<bool> {
+    let mut dirty = false;
+    for _ in 0..32 {
+        let event = event::read()?;
+        let drag = matches!(&event, Event::Mouse(m) if m.kind == event::MouseEventKind::Drag(event::MouseButton::Left));
+        dirty |= handle_event(app, event, screen);
+        if !drag || !dirty || !event::poll(Duration::ZERO)? {
+            break;
+        }
+    }
+    Ok(dirty)
+}
+
+/// False means keep reading against the same frame, with no layout or redraw.
+fn handle_event(app: &mut App, event: Event, screen: &Buffer) -> bool {
+    let usable = view::usable(screen.area);
+    match event {
+        Event::Key(key) if key.kind != KeyEventKind::Release => {
+            let quit = app.modal.is_none()
+                && (key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::NONE
+                    || keys::ctrl(key, 'c'));
+            if !usable && !quit {
+                return false;
+            }
+            app.key(key);
+        }
+        Event::Paste(text) if usable => app.paste(&text),
+        Event::Mouse(mouse) if usable => return app.mouse(mouse, screen),
+        Event::Resize(..) | Event::FocusLost => app.pointer.cancel(),
+        _ => return false,
+    }
+    true
 }
 
 /// Keep tabs and newlines, not terminal control characters, at display boundaries.

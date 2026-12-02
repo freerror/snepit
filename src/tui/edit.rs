@@ -4,10 +4,7 @@ use super::{
     safe,
 };
 use anyhow::{Result, ensure};
-use crossterm::event::{
-    KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M, MouseButton, MouseEvent,
-    MouseEventKind,
-};
+use crossterm::event::{KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
 use ratatui::{
     layout::{Position, Rect},
     style::Style,
@@ -112,6 +109,18 @@ impl Field {
         self.text.start_selection();
         self.text.move_cursor(C::Bottom);
         self.text.move_cursor(C::End);
+    }
+
+    pub fn point_at(&mut self, pos: Position) {
+        let (top, left) = self.text.scroll_offset();
+        let cursor = self.text.screen_to_data(
+            usize::from(top) + usize::from(pos.y - self.rect.y - 1),
+            usize::from(left) + usize::from(pos.x - self.rect.x - 1),
+        );
+        self.navigate(C::Jump(
+            cursor.0.try_into().unwrap_or(u16::MAX),
+            cursor.1.try_into().unwrap_or(u16::MAX),
+        ));
     }
 
     fn navigate(&mut self, motion: C) {
@@ -275,9 +284,8 @@ impl Editor {
         self.fields[self.index].paste(text)
     }
 
-    pub fn mouse(&mut self, mouse: MouseEvent) {
+    pub fn point_at(&mut self, pos: Position) {
         self.discard_armed = false;
-        let pos = Position::new(mouse.column, mouse.row);
         let Some(i) = self
             .fields
             .iter()
@@ -285,20 +293,9 @@ impl Editor {
         else {
             return;
         };
-        match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.fields[self.index].text.cancel_selection();
-                self.index = i;
-                let r = self.fields[i].rect;
-                self.fields[i].text.move_cursor(C::Jump(
-                    mouse.row.saturating_sub(r.y + 1),
-                    mouse.column.saturating_sub(r.x + 1),
-                ));
-            }
-            MouseEventKind::ScrollUp => self.fields[i].navigate(C::Up),
-            MouseEventKind::ScrollDown => self.fields[i].navigate(C::Down),
-            _ => {}
-        }
+        self.fields[self.index].text.cancel_selection();
+        self.index = i;
+        self.fields[i].point_at(pos);
     }
 
     fn updated(&self) -> Document {

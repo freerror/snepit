@@ -6,7 +6,7 @@ use super::{
     line,
 };
 use anyhow::Result;
-use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::widgets::ListState;
 use snepit::{
     Revision,
@@ -261,28 +261,6 @@ impl Modal {
                 Ok(())
             }
             _ => Ok(()),
-        }
-    }
-
-    pub fn mouse(&mut self, mouse: MouseEvent) {
-        let step = match mouse.kind {
-            MouseEventKind::ScrollUp => Some(Motion::Prev),
-            MouseEventKind::ScrollDown => Some(Motion::Next),
-            _ => None,
-        };
-        match self {
-            Self::Editor(editor) => editor.mouse(mouse),
-            Self::Picker(picker) => {
-                if let Some(step) = step {
-                    move_list(&mut picker.list, picker.visible.len(), step);
-                }
-            }
-            Self::Preview(preview) => {
-                if let Some(step) = step {
-                    preview.move_by(step);
-                }
-            }
-            _ => {}
         }
     }
 }

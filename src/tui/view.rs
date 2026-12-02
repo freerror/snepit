@@ -21,6 +21,7 @@ pub fn usable(area: Rect) -> bool {
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.copy_button = Rect::ZERO;
+    app.pointer.regions.clear();
     let area = frame.area();
     if !usable(area) {
         app.lists = [Rect::ZERO; 3];
@@ -44,10 +45,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         footer,
     );
     if let Some(modal) = &mut app.modal {
-        app.copy_button = overlays::draw(frame, modal, body);
+        app.pointer.regions.clear();
+        app.copy_button = overlays::draw(frame, modal, body, &mut app.pointer);
     } else if app.snippet_id().is_some() {
         app.copy_button = draw_copy(frame, app.lists[1]);
     }
+    app.pointer.highlight(frame.buffer_mut());
 }
 
 /// Draw on the top border, leaving its right corner intact. Only the label is clickable.
@@ -117,6 +120,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, rect: Rect) {
 fn draw_body(frame: &mut Frame<'_>, app: &mut App, rect: Rect) {
     let body = if app.scratch_open {
         let [body, scratch] = Layout::vertical([C::Min(1), C::Length(3)]).areas(rect);
+        app.pointer.register(scratch);
         frame.render_widget(
             Paragraph::new(line(&app.data().scratch))
                 .block(Block::bordered().title(" Scratch unfocused · \\ focus · Esc close ")),
@@ -131,6 +135,9 @@ fn draw_body(frame: &mut Frame<'_>, app: &mut App, rect: Rect) {
     let [props, history] =
         Layout::vertical([C::Length((body.height / 2).clamp(4, 9)), C::Min(1)]).areas(right);
     app.lists = [left, middle, history];
+    for panel in [left, middle, props, history] {
+        app.pointer.register(panel);
+    }
     draw_left(frame, app, left);
     draw_middle(frame, app, middle);
     draw_right(frame, app, [props, history]);
