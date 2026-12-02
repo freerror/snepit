@@ -1,6 +1,6 @@
-use super::Snapshot;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, ffi};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{fs, path::Path};
 use zeroize::Zeroizing;
 
@@ -20,7 +20,7 @@ fn connect(path: &Path, secret: &str, flags: OpenFlags) -> Result<Connection> {
     Ok(db)
 }
 
-pub(super) fn seal(repo: &Path, secret: &str, snapshot: &Snapshot) -> Result<Vec<u8>> {
+pub(super) fn seal(repo: &Path, secret: &str, value: &impl Serialize) -> Result<Vec<u8>> {
     let dir = tempfile::tempdir_in(repo)?;
     let path = dir.path().join("snapshot");
     let mut db = connect(
@@ -29,7 +29,7 @@ pub(super) fn seal(repo: &Path, secret: &str, snapshot: &Snapshot) -> Result<Vec
         OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?;
     let tx = db.transaction()?;
-    let payload = Zeroizing::new(serde_json::to_vec(snapshot)?);
+    let payload = Zeroizing::new(serde_json::to_vec(value)?);
     tx.execute_batch("PRAGMA user_version = 1; CREATE TABLE snapshot (payload BLOB NOT NULL);")?;
     tx.execute("INSERT INTO snapshot VALUES (?1)", [payload.as_slice()])?;
     tx.commit()?;
@@ -43,7 +43,7 @@ pub(super) fn seal(repo: &Path, secret: &str, snapshot: &Snapshot) -> Result<Vec
     Ok(bytes)
 }
 
-pub(super) fn unseal(repo: &Path, secret: &str, bytes: &[u8]) -> Result<Snapshot> {
+pub(super) fn unseal<T: DeserializeOwned>(repo: &Path, secret: &str, bytes: &[u8]) -> Result<T> {
     ensure!(
         !bytes.starts_with(b"SQLite format 3\0"),
         "Unencrypted vault snapshots are not supported"

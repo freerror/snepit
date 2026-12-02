@@ -146,9 +146,9 @@ impl App {
     }
 
     pub fn paste_snippet(&mut self) -> Result<()> {
-        self.require_active_view()?;
+        let destination = self.creation_destination()?;
         let mut item = self.copied.clone().context("Copy a snippet with y first")?;
-        item.project = self.filter.project;
+        item.project = destination;
         item.archived = false;
         let mut id = 0;
         self.vault.update(|data| {
@@ -160,12 +160,13 @@ impl App {
         Ok(())
     }
 
-    pub fn require_active_view(&self) -> Result<()> {
+    pub fn creation_destination(&self) -> Result<Option<Id>> {
         ensure!(
             !self.filter.archived,
             "Press C to return to the active view before creating items"
         );
-        Ok(())
+        self.data().check_active_destination(self.filter.project)?;
+        Ok(self.filter.project)
     }
 
     pub fn focus_saved_snippet(&mut self, id: Id) {

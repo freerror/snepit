@@ -24,7 +24,7 @@ impl App {
     }
 
     pub fn capture(&mut self) -> Result<()> {
-        self.require_active_view()?;
+        let destination = self.creation_destination()?;
         let mut tags = self.filter.tags.clone();
         if let Some(context) = self
             .filter
@@ -35,7 +35,7 @@ impl App {
         }
         let snippet = Snippet {
             tags,
-            project: self.filter.project,
+            project: destination,
             status: self.filter.status.unwrap_or_default(),
             ..Snippet::default()
         };
@@ -43,9 +43,9 @@ impl App {
     }
 
     pub fn create_project(&mut self) -> Result<()> {
-        self.require_active_view()?;
+        let destination = self.creation_destination()?;
         let project = Project {
-            parent: self.filter.project,
+            parent: destination,
             ..Project::default()
         };
         self.edit_item(Draft::Project(None, project), false)
@@ -180,7 +180,10 @@ impl App {
                     live.notes = item.notes;
                     selected = Some(id);
                 }
-                Draft::Snippet(None, item) => selected = Some(data.add_snippet(item)),
+                Draft::Snippet(None, item) => {
+                    data.check_active_destination(item.project)?;
+                    selected = Some(data.add_snippet(item));
+                }
                 Draft::Project(Some(id), item) => {
                     let live = data
                         .projects
@@ -190,6 +193,7 @@ impl App {
                     live.notes = item.notes;
                 }
                 Draft::Project(None, item) => {
+                    data.check_active_destination(item.parent)?;
                     data.add_project(item);
                 }
             }

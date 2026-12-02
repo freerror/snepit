@@ -221,6 +221,16 @@ impl Collection {
         Ok(())
     }
 
+    /// Check a creation destination without relying on frontend filters.
+    pub fn check_active_destination(&self, id: Option<Id>) -> Result<()> {
+        self.check_project(id)?;
+        ensure!(
+            id.is_none_or(|id| !self.projects[&id].archived),
+            "Creation destination is archived; restore that project first"
+        );
+        Ok(())
+    }
+
     fn check_project(&self, id: Option<Id>) -> Result<()> {
         ensure!(
             id.is_none_or(|id| self.projects.contains_key(&id)),

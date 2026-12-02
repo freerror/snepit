@@ -1,17 +1,20 @@
 use crate::model::{Collection, Id, Snippet};
 use anyhow::{Context, Result, ensure};
-use git2::{ErrorCode, Oid, Repository, RepositoryInitOptions, Signature};
+use git2::{Commit, ErrorCode, Oid, Repository, RepositoryInitOptions, Signature};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fs::{self, DirBuilder};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::path::Path;
+use std::{cell::OnceCell, path::Path};
 use zeroize::Zeroizing;
 
+mod history;
+mod platform;
+#[cfg(all(test, target_os = "linux"))]
+mod regressions;
 mod sql;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
 mod undo;
+pub use history::Revision;
+use history::{ActivityMap, Index, changes, read_activity};
 use undo::SessionHistory;
 
 const BRANCH: &str = "refs/heads/vault";
@@ -23,46 +26,8 @@ struct Snapshot {
     // Bind the plaintext Git parent pointer to the encrypted snapshot. Git's
     // object hashes then bind the rest of the chain without exposing item IDs.
     parent: Option<String>,
-    // Indexed in the same order as the first-parent chain, oldest first. Keeping
-    // the activity index encrypted allows listing without opening every database.
-    activity: Vec<BTreeMap<Id, Activity>>,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-enum Activity {
-    Captured,
-    Updated,
-    Archived,
-    Unarchived,
-    Deleted,
-    Restored,
-}
-
-impl Activity {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Captured => "Captured",
-            Self::Updated => "Updated",
-            Self::Archived => "Archived",
-            Self::Unarchived => "Unarchived",
-            Self::Deleted => "Deleted",
-            Self::Restored => "Restored version",
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Revision {
-    commit: Oid,
-    snippet: Id,
-    pub timestamp: i64,
-    pub action: &'static str,
-}
-
-impl Revision {
-    pub fn hash(&self) -> String {
-        self.commit.to_string()
-    }
+    #[serde(deserialize_with = "read_activity")]
+    activity: ActivityMap,
 }
 
 pub struct Vault {
@@ -70,26 +35,32 @@ pub struct Vault {
     secret: Zeroizing<String>,
     head: Option<Oid>,
     snapshot: Snapshot,
+    index: OnceCell<Index>,
     session: SessionHistory,
 }
 
 impl Vault {
     pub fn init(path: &Path, secret: Zeroizing<String>) -> Result<Self> {
+        Self::init_with(path, secret, || Ok(()))
+    }
+
+    fn init_with(
+        path: &Path,
+        secret: Zeroizing<String>,
+        before_first_save: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
         ensure!(
             secret.chars().count() >= 12,
             "Choose a strong passphrase of at least 12 characters"
         );
-        DirBuilder::new()
-            .mode(0o700)
-            .create(path)
-            .context("The vault destination must be a new directory")?;
+        let staging = platform::stage(path)?;
         let mut options = RepositoryInitOptions::new();
         options
             .bare(true)
             .no_reinit(true)
             .initial_head("vault")
             .external_template(false);
-        let repo = Repository::init_opts(path, &options)?;
+        let repo = Repository::init_opts(staging.path(), &options)?;
         // Only the generated bare repository is configured, never the user's Git setup.
         repo.config()?.set_bool("core.fsyncObjectFiles", true)?;
         let mut vault = Self {
@@ -97,29 +68,28 @@ impl Vault {
             secret,
             head: None,
             snapshot: Snapshot::default(),
+            index: OnceCell::from(Index::default()),
             session: SessionHistory::default(),
         };
-        let collection = Collection::default();
-        vault.save(collection, None)?;
+        before_first_save()?;
+        vault.save(Collection::default(), None)?;
+        platform::publish(staging, path)?;
+        vault.repo = Repository::open_bare(path)?;
         Ok(vault)
     }
 
     pub fn open(path: &Path, secret: Zeroizing<String>) -> Result<Self> {
-        let metadata =
-            fs::symlink_metadata(path).context("Vault not found (run snepit init first)")?;
-        ensure!(
-            metadata.is_dir() && metadata.mode() & 0o077 == 0,
-            "Use a private vault directory (chmod 700)"
-        );
+        platform::check_private(path)?;
         let repo = Repository::open_bare(path).context("Not a snepit bare Git vault")?;
         let head = branch_tip(&repo)?.context("Vault has no committed snapshot")?;
-        let snapshot = read_commit(&repo, &secret, head)?;
+        let snapshot = read_snapshot(&repo, &secret, &repo.find_commit(head)?)?;
         snapshot.collection.validate()?;
         Ok(Self {
             repo,
             secret,
             head: Some(head),
             snapshot,
+            index: OnceCell::new(),
             session: SessionHistory::default(),
         })
     }
@@ -138,35 +108,9 @@ impl Vault {
         self.save_edit(next, None)
     }
 
-    pub fn history(&self, snippet: Id) -> Result<Vec<Revision>> {
-        let mut cursor = self.head;
-        let mut list = Vec::new();
-        for changes in self.snapshot.activity.iter().rev() {
-            let hash = cursor.context("Vault activity does not match its Git history")?;
-            let commit = self.repo.find_commit(hash)?;
-            ensure!(
-                commit.parent_count() <= 1,
-                "Unexpected merge in offline vault history"
-            );
-            if let Some(activity) = changes.get(&snippet) {
-                list.push(Revision {
-                    commit: hash,
-                    snippet,
-                    timestamp: commit.time().seconds(),
-                    action: activity.label(),
-                });
-            }
-            cursor = commit.parent_ids().next();
-        }
-        ensure!(
-            cursor.is_none(),
-            "Vault activity does not match its Git history"
-        );
-        Ok(list)
-    }
-
     pub fn version(&self, revision: &Revision) -> Result<Snippet> {
-        read_commit(&self.repo, &self.secret, revision.commit)?
+        let commit = self.repo.find_commit(revision.commit)?;
+        read_snapshot(&self.repo, &self.secret, &commit)?
             .collection
             .snippets
             .remove(&revision.snippet)
@@ -187,8 +131,7 @@ impl Vault {
     fn save(&mut self, mut collection: Collection, restored: Option<Id>) -> Result<()> {
         collection.validate()?;
         let signer = Signature::now("snepit", "vault@localhost")?;
-        let mut activity = self.snapshot.activity.clone();
-        activity.push(changes(self.collection(), &collection, restored));
+        let activity = changes(self.collection(), &collection, restored);
         collection.stamp(self.collection(), signer.when().seconds());
         let next = Snapshot {
             collection,
@@ -208,6 +151,11 @@ impl Vault {
         tx.commit()?;
         self.head = Some(id);
         self.snapshot = next;
+        if let Some(index) = self.index.get_mut()
+            && index.append(id, signer.when().seconds(), &self.snapshot.activity)
+        {
+            index.cache(&self.repo, &self.secret);
+        }
         Ok(())
     }
 }
@@ -243,8 +191,7 @@ fn parent_hash(parent: Option<Oid>) -> Option<String> {
     parent.map(|id| id.to_string())
 }
 
-fn read_commit(repo: &Repository, secret: &str, id: Oid) -> Result<Snapshot> {
-    let commit = repo.find_commit(id)?;
+fn read_snapshot(repo: &Repository, secret: &str, commit: &Commit<'_>) -> Result<Snapshot> {
     ensure!(
         commit.parent_count() <= 1,
         "Unexpected merge in offline vault history"
@@ -253,33 +200,10 @@ fn read_commit(repo: &Repository, secret: &str, id: Oid) -> Result<Snapshot> {
     ensure!(tree.len() == 1, "Invalid vault snapshot tree");
     let entry = tree.get_name(BLOB).context("Encrypted snapshot missing")?;
     let blob = repo.find_blob(entry.id())?;
-    let snapshot = sql::unseal(repo.path(), secret, blob.content())?;
+    let snapshot: Snapshot = sql::unseal(repo.path(), secret, blob.content())?;
     ensure!(
         snapshot.parent == parent_hash(commit.parent_ids().next()),
         "Encrypted snapshot does not match its Git parent"
     );
     Ok(snapshot)
-}
-
-fn changes(old: &Collection, next: &Collection, restored: Option<Id>) -> BTreeMap<Id, Activity> {
-    let mut activity = BTreeMap::new();
-    for (id, item) in &next.snippets {
-        let event = match old.snippets.get(id) {
-            _ if restored == Some(*id) => Activity::Restored,
-            None => Activity::Captured,
-            Some(previous) if previous == item => continue,
-            Some(previous) if !previous.archived && item.archived => Activity::Archived,
-            Some(previous) if previous.archived && !item.archived => Activity::Unarchived,
-            Some(_) => Activity::Updated,
-        };
-        activity.insert(*id, event);
-    }
-    for id in old
-        .snippets
-        .keys()
-        .filter(|id| !next.snippets.contains_key(id))
-    {
-        activity.insert(*id, Activity::Deleted);
-    }
-    activity
 }

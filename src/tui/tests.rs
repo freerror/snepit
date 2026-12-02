@@ -158,6 +158,47 @@ fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
 }
 
 #[test]
+fn switching_from_archived_project_clears_creation_scope() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_project(&mut app, "Old project");
+    let id = *app.data().projects.keys().next().unwrap();
+    press(&mut app, "hGrCwG");
+    key(&mut app, K::Enter);
+    assert!(app.filter.archived && app.data().projects[&id].archived);
+    assert_eq!(app.filter.project, Some(id));
+    press(&mut app, "C");
+    assert!(!app.filter.archived);
+    assert_eq!(app.filter.project, None);
+    create_snippet(&mut app, "New snippet", "body");
+    assert_eq!(app.snippet().unwrap().project, None);
+    create_project(&mut app, "New project");
+    assert!(app.data().projects.values().all(|p| p.parent.is_none()));
+    Ok(())
+}
+
+#[test]
+fn archived_draft_destination_is_rejected_at_save() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_project(&mut app, "Old project");
+    press(&mut app, "wG");
+    key(&mut app, K::Enter);
+    let id = app.filter.project.unwrap();
+    press(&mut app, "ai");
+    app.paste("Parked snippet");
+    key(&mut app, K::Esc);
+    key(&mut app, K::Esc);
+    app.archive_target(super::modal::Target::Project(id))?;
+    press(&mut app, "U");
+    app.key(KeyEvent::new(K::Char('s'), M::CONTROL));
+    assert!(app.notice.contains("destination is archived"));
+    assert!(app.modal.is_some() && app.data().draft.is_some());
+    assert!(app.data().snippets.is_empty());
+    Ok(())
+}
+
+#[test]
 fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);

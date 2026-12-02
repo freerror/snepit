@@ -106,6 +106,12 @@ impl App {
     }
 
     pub fn sync(&mut self) {
+        self.filter.project = self.filter.project.filter(|id| {
+            self.data()
+                .projects
+                .get(id)
+                .is_some_and(|p| p.archived == self.filter.archived)
+        });
         let nav = self.nav();
         let snippet = self.snippet_id();
         self.navigation = self.navigation_items();
@@ -170,10 +176,6 @@ impl App {
 
     pub fn after_save(&mut self, message: &str) {
         self.notice = message.to_owned();
-        self.filter.project = self
-            .filter
-            .project
-            .filter(|id| self.data().projects.contains_key(id));
         self.filter.context = self
             .filter
             .context
