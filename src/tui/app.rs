@@ -238,15 +238,18 @@ impl App {
         let Some(relative) = row.checked_sub(self.lists[index].y + 1) else {
             return;
         };
-        if relative >= self.lists[index].height.saturating_sub(2) {
-            return;
-        }
+        let interior_height = self.lists[index].height.saturating_sub(2);
         let (state, count, height) = match self.focus {
             Pane::Left => (&mut self.left, self.navigation.len(), 1),
             Pane::Middle => (&mut self.middle, self.snippets.len(), 2),
             Pane::Right => (&mut self.right, self.shown.len(), 1),
         };
-        let target = state.offset() + usize::from(relative) / height;
+        // Ratatui renders whole list items; an odd trailing row is not another snippet.
+        let item = relative / height;
+        if item >= interior_height / height {
+            return;
+        }
+        let target = state.offset() + usize::from(item);
         if target < count {
             state.select(Some(target));
         }

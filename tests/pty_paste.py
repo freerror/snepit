@@ -41,13 +41,17 @@ def run(binary, vault, body, notes):
         os.write(fd, b"PTY fixture only\n")
         modes = expect(fd, b"\x1b[?2004h")
         assert b"\x1b[?1002h" in modes and b"\x1b[?1006h" in modes
+        assert b"\x1b[?1004h" in modes  # receive focus loss even if release is missed
         assert b"\x1b[?1003h" not in modes  # never subscribe to hover
         os.write(fd, b"aiExample\t\t" + paste(body) + b"\t" + paste(notes) + b"\x13v")
         # In the preview the first line begins at column 4 with two spaces then 'fn'.
         os.write(fd, b"\x1b[<0;6;4M\x1b[<32;7;4M\x1b[<0;7;4m")
         expect(fd, b"\x1b]52;c;Zm4=\x1b\\")  # OSC 52 payload decodes to 'fn'
-        os.write(fd, b"qq")
-        expect(fd, b"\x1b[?2004l")  # drain redraws through normal terminal teardown
+        # Lose and regain focus with the button held. The late release must not copy.
+        os.write(fd, b"\x1b[<0;6;4M\x1b[<32;7;4M\x1b[O\x1b[I\x1b[<0;7;4mqq")
+        teardown = expect(fd, b"\x1b[?1049l")
+        assert b"\x1b]52;" not in teardown
+        assert b"\x1b[?2004l" in teardown and b"\x1b[?1004l" in teardown
         _, status = os.waitpid(pid, 0)
     except BaseException:
         os.kill(pid, signal.SIGKILL)

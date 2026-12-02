@@ -1,3 +1,5 @@
+mod gesture_edges;
+
 use super::*;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{buffer::Buffer, layout::Position};

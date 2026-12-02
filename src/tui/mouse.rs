@@ -23,6 +23,12 @@ impl Pointer {
         self.held = None;
     }
 
+    pub fn cancel_in(&mut self, panel: Rect) {
+        if self.held.is_some_and(|s| panel.contains(s.start)) {
+            self.cancel();
+        }
+    }
+
     pub fn highlight(&mut self, buffer: &mut Buffer) {
         if let Some(s) = self.held {
             if !self.regions.contains(&s.area) {

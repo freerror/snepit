@@ -72,6 +72,11 @@ impl App {
         let Some(worker) = self.history_load.worker.take() else {
             return;
         };
+        // A release on the loading placeholder must never act on the revisions
+        // that replace it. Modal content and other panes haven't changed.
+        if self.modal.is_none() && !self.history_is_current() {
+            self.pointer.cancel_in(self.lists[2]);
+        }
         match worker.join() {
             Ok(Ok(history)) => {
                 self.vault.accept_history(history);

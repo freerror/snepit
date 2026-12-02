@@ -33,6 +33,7 @@ impl Drop for RestoreTerminal {
         let _ = execute!(
             io::stdout(),
             event::DisableBracketedPaste,
+            event::DisableFocusChange,
             event::DisableMouseCapture,
             terminal::LeaveAlternateScreen,
             crossterm::cursor::Show
@@ -49,6 +50,7 @@ pub fn run(vault: Vault) -> Result<()> {
         // Crossterm's EnableMouseCapture also requests hover (1003). Linux/WSL
         // terminals only need button tracking (1002) and SGR coordinates (1006).
         crossterm::style::Print("\x1b[?1002h\x1b[?1006h"),
+        event::EnableFocusChange,
         event::EnableBracketedPaste
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
