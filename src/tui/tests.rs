@@ -1,0 +1,195 @@
+use super::{App, app::Pane, modal::Modal, view};
+use anyhow::Result;
+use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
+use ratatui::{Terminal, backend::TestBackend};
+use snepit::{Vault, model::Status};
+use std::path::Path;
+use zeroize::Zeroizing;
+
+fn fixture_key() -> Zeroizing<String> {
+    Zeroizing::new("test-only passphrase".into())
+}
+
+fn key(app: &mut App, code: K) {
+    app.key(KeyEvent::new(code, M::NONE));
+}
+
+fn press(app: &mut App, chars: &str) {
+    for c in chars.chars() {
+        key(app, K::Char(c));
+    }
+}
+
+fn save(app: &mut App) {
+    app.key(KeyEvent::new(K::Char('s'), M::CONTROL));
+    assert!(app.modal.is_none(), "{}", app.notice);
+}
+
+fn create_project(app: &mut App, title: &str) {
+    app.key(KeyEvent::new(K::Char('p'), M::ALT));
+    press(app, "i");
+    app.paste(title);
+    save(app);
+}
+
+fn create_snippet(app: &mut App, title: &str, body: &str) {
+    press(app, "ai");
+    app.paste(title);
+    key(app, K::Tab);
+    key(app, K::Tab);
+    app.paste(body);
+    save(app);
+}
+
+fn open(path: &Path) -> Result<App> {
+    Ok(App::new(Vault::open(path, fixture_key())?))
+}
+
+#[test]
+fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("vault.git");
+    let mut app = App::new(Vault::init(&path, fixture_key())?);
+    create_project(&mut app, "Parent");
+    press(&mut app, "wG");
+    key(&mut app, K::Enter);
+    create_project(&mut app, "Child");
+    press(&mut app, "wG");
+    key(&mut app, K::Enter);
+    assert_eq!(
+        app.data().project_path(app.filter.project.unwrap()),
+        "Parent / Child"
+    );
+
+    press(&mut app, "[");
+    create_snippet(&mut app, "Git tips", "git log\ngit status");
+    let id = app.snippet_id().unwrap();
+    assert!(app.data().snippets[&id].tags.contains("home"));
+    press(&mut app, "sj");
+    key(&mut app, K::Enter);
+    assert_eq!(app.data().snippets[&id].status, Status::Ready);
+    press(&mut app, "u");
+    assert_eq!(app.data().snippets[&id].status, Status::Draft);
+    app.key(KeyEvent::new(K::Char('r'), M::CONTROL));
+    assert_eq!(app.data().snippets[&id].status, Status::Ready);
+
+    press(&mut app, "e");
+    key(&mut app, K::Tab);
+    key(&mut app, K::Tab);
+    press(&mut app, "di");
+    app.paste("git diff");
+    save(&mut app);
+    press(&mut app, "HGx");
+    assert!(matches!(&app.modal, Some(Modal::Preview(p)) if p.body.contains("+git diff")));
+    key(&mut app, K::Esc);
+    press(&mut app, "Ry");
+    assert!(app.modal.is_none(), "{}", app.notice);
+    assert_eq!(app.data().snippets[&id].body, "git log\ngit status");
+    assert_eq!(app.vault.history(id)?[0].action, "Restored version");
+
+    press(&mut app, "rC");
+    assert!(app.data().snippets[&id].archived);
+    assert_eq!(app.snippet_id(), Some(id));
+    press(&mut app, "rC");
+    press(&mut app, "Dn");
+    assert!(app.data().snippets.contains_key(&id));
+    drop(app);
+    let mut app = open(&path)?;
+    assert_eq!(app.data().snippets[&id].body, "git log\ngit status");
+    press(&mut app, "m");
+    key(&mut app, K::Enter);
+    assert!(app.data().snippets[&id].project.is_none());
+    press(&mut app, "Dy");
+    assert!(!app.data().snippets.contains_key(&id));
+    assert_eq!(app.vault.history(id)?[0].action, "Deleted");
+    Ok(())
+}
+
+#[test]
+fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("vault.git");
+    let mut app = App::new(Vault::init(&path, fixture_key())?);
+    press(&mut app, "cai");
+    app.paste("Personal");
+    key(&mut app, K::Tab);
+    app.paste("personal, cli");
+    save(&mut app);
+    press(&mut app, "cG");
+    key(&mut app, K::Enter);
+    press(&mut app, "ai");
+    app.paste("Journal");
+    key(&mut app, K::Esc);
+    key(&mut app, K::Esc);
+    assert!(app.data().draft.is_some());
+    assert!(app.data().snippets.is_empty());
+
+    press(&mut app, "\\");
+    app.paste("first line");
+    key(&mut app, K::Enter);
+    app.paste("second line");
+    key(&mut app, K::Esc);
+    key(&mut app, K::Esc);
+    assert!(app.scratch_open);
+    key(&mut app, K::Esc);
+    assert!(!app.scratch_open);
+    drop(app);
+
+    let mut app = open(&path)?;
+    assert_eq!(app.data().scratch, "first line\nsecond line");
+    press(&mut app, "U");
+    key(&mut app, K::Tab);
+    key(&mut app, K::Tab);
+    press(&mut app, "i");
+    app.paste("A journal command");
+    save(&mut app);
+    assert!(app.data().draft.is_none());
+    press(&mut app, "cG");
+    key(&mut app, K::Enter);
+    press(&mut app, "/Jrn");
+    key(&mut app, K::Enter);
+    assert_eq!(app.snippets.len(), 1);
+    press(&mut app, "fmissing");
+    key(&mut app, K::Enter);
+    assert!(app.snippets.is_empty());
+    key(&mut app, K::Esc);
+    assert_eq!(app.snippets.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_snippet(&mut app, "Example", "one\x1b[31m");
+    press(&mut app, "H");
+    assert!(app.focus == Pane::Right);
+    let mut terminal = Terminal::new(TestBackend::new(100, 28))?;
+    let frame = terminal.draw(|f| view::draw(f, &mut app))?;
+    let cells: String = frame
+        .buffer
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    for label in [
+        "Contexts / Projects",
+        "Snippets",
+        "Properties",
+        "History",
+        "Captured",
+    ] {
+        assert!(cells.contains(label), "Rendered layout lacks {label}");
+    }
+    key(&mut app, K::Enter);
+    let frame = terminal.draw(|f| view::draw(f, &mut app))?;
+    let cells: String = frame
+        .buffer
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(cells.contains("one[31m"));
+    assert!(!cells.contains('\x1b'));
+    Ok(())
+}

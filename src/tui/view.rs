@@ -1,0 +1,261 @@
+mod overlays;
+
+use super::{
+    App,
+    app::{Nav, Pane},
+    labels::{date, tags, version_label},
+    line,
+};
+use ratatui::{
+    Frame,
+    layout::{Constraint as C, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, List, ListItem, Paragraph, Wrap},
+};
+use snepit::query::{Sort, fuzzy};
+
+pub fn usable(area: Rect) -> bool {
+    area.width >= 60 && area.height >= 20
+}
+
+pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
+    let area = frame.area();
+    if !usable(area) {
+        app.lists = [Rect::ZERO; 3];
+        frame.render_widget(
+            Paragraph::new("Resize to at least 60×20 to continue.\nq quits from normal mode.")
+                .wrap(Wrap { trim: true }),
+            area,
+        );
+        return;
+    }
+    let [header, body, footer] =
+        Layout::vertical([C::Length(2), C::Min(1), C::Length(2)]).areas(area);
+    draw_header(frame, app, header);
+    draw_body(frame, app, body);
+    let footer_text = format!(
+        "{}\n? help  •  Tab/h/l focus  •  a capture  •  / search  •  q quit",
+        line(&app.notice)
+    );
+    frame.render_widget(
+        Paragraph::new(footer_text).style(Style::default().fg(Color::Cyan)),
+        footer,
+    );
+    if let Some(modal) = &mut app.modal {
+        overlays::draw(frame, modal, body);
+    }
+}
+
+fn draw_header(frame: &mut Frame<'_>, app: &App, rect: Rect) {
+    let data = app.data();
+    let filter = &app.filter;
+    let project = filter
+        .project
+        .map(|id| line(&data.project_path(id)))
+        .unwrap_or_else(|| "All projects".into());
+    let context = filter
+        .context
+        .and_then(|i| data.contexts.get(i))
+        .map(|c| line(&c.name))
+        .unwrap_or_else(|| "All contexts".into());
+    let mode = if filter.archived {
+        "ARCHIVED"
+    } else {
+        "ACTIVE"
+    };
+    let sort = match filter.sort {
+        Sort::Name => "name",
+        Sort::Recent => "recent",
+    };
+    let mut filters = vec![format!("{} results · sort: {sort}", app.snippets.len())];
+    if !app.project_search.is_empty() {
+        filters.push(format!("projects: {}", line(&app.project_search)));
+    }
+    if !filter.title.is_empty() {
+        filters.push(format!("title: {}", line(&filter.title)));
+    }
+    if !filter.content.is_empty() {
+        filters.push(format!("body: {}", line(&filter.content)));
+    }
+    if !filter.tags.is_empty() {
+        filters.push(format!("tags: {}", tags(&filter.tags)));
+    }
+    if let Some(status) = filter.status {
+        filters.push(format!("status: {}", status.label()));
+    }
+    if !app.right_search.is_empty() {
+        filters.push(format!("history: {}", line(&app.right_search)));
+    }
+    let draft = if data.draft.is_some() {
+        "  [U: parked draft]"
+    } else {
+        ""
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(format!(" SNEPIT [{mode}] · {context} · {project}{draft}"))
+                .style(Style::default().add_modifier(Modifier::BOLD)),
+            Line::from(format!(" {}", filters.join("  •  "))),
+        ]),
+        rect,
+    );
+}
+
+fn draw_body(frame: &mut Frame<'_>, app: &mut App, rect: Rect) {
+    let body = if app.scratch_open {
+        let [body, scratch] = Layout::vertical([C::Min(1), C::Length(3)]).areas(rect);
+        frame.render_widget(
+            Paragraph::new(line(&app.data().scratch))
+                .block(Block::bordered().title(" Scratch unfocused · \\ focus · Esc close ")),
+            scratch,
+        );
+        body
+    } else {
+        rect
+    };
+    let [left, middle, right] =
+        Layout::horizontal([C::Percentage(26), C::Percentage(42), C::Percentage(32)]).areas(body);
+    let [props, history] =
+        Layout::vertical([C::Length((body.height / 2).clamp(4, 9)), C::Min(1)]).areas(right);
+    app.lists = [left, middle, history];
+    draw_left(frame, app, left);
+    draw_middle(frame, app, middle);
+    draw_right(frame, app, [props, history]);
+}
+
+fn draw_left(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let entries: Vec<_> = app
+        .navigation
+        .iter()
+        .map(|nav| {
+            let (selected, label) = match *nav {
+                Nav::Context(None) => (app.filter.context.is_none(), "All contexts".into()),
+                Nav::Context(Some(i)) => (
+                    app.filter.context == Some(i),
+                    format!("# {}", line(&app.data().contexts[i].name)),
+                ),
+                Nav::Project(None) => (app.filter.project.is_none(), "All projects".into()),
+                Nav::Project(Some(id)) => (
+                    app.filter.project == Some(id),
+                    format!("/ {}", line(&app.data().project_path(id))),
+                ),
+            };
+            ListItem::new(format!("{} {label}", if selected { "✓" } else { " " }))
+        })
+        .collect();
+    frame.render_stateful_widget(
+        list(entries, " Contexts / Projects ", app.focus == Pane::Left),
+        area,
+        &mut app.left,
+    );
+}
+
+fn draw_middle(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    if app.snippets.is_empty() {
+        let text = if app.data().snippets.is_empty() {
+            "No snippets yet. Press a to capture one."
+        } else {
+            "No matches. Press Esc to clear filters or C to switch archive view."
+        };
+        frame.render_widget(
+            Paragraph::new(text)
+                .wrap(Wrap { trim: true })
+                .block(panel(" Snippets ", app.focus == Pane::Middle)),
+            area,
+        );
+        return;
+    }
+    let entries: Vec<_> = app
+        .snippets
+        .iter()
+        .map(|id| {
+            let item = &app.data().snippets[id];
+            let preview = item
+                .body
+                .lines()
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or("(empty content)");
+            ListItem::new(vec![
+                Line::from(Span::styled(
+                    line(&item.title),
+                    Style::default().add_modifier(Modifier::BOLD),
+                )),
+                Line::from(format!("  {}", line(preview))),
+            ])
+        })
+        .collect();
+    frame.render_stateful_widget(
+        list(entries, " Snippets ", app.focus == Pane::Middle),
+        area,
+        &mut app.middle,
+    );
+}
+
+fn draw_right(frame: &mut Frame<'_>, app: &mut App, areas: [Rect; 2]) {
+    let focused = app.focus == Pane::Right;
+    let properties = app
+        .snippet()
+        .map(|item| {
+            let project = item
+                .project
+                .map(|id| app.data().project_path(id))
+                .unwrap_or_else(|| "Unfiled".into());
+            [
+                line(&item.title),
+                format!("Project: {}", line(&project)),
+                format!(
+                    "Status: {}{}",
+                    item.status.label(),
+                    if item.archived { " · archived" } else { "" }
+                ),
+                format!("Tags: {}", tags(&item.tags)),
+                format!("Modified: {}", date(item.modified)),
+                format!("Notes: {}", line(&item.notes)),
+            ]
+            .into_iter()
+            .filter(|value| fuzzy(&app.right_search, value))
+            .collect::<Vec<_>>()
+            .join("\n")
+        })
+        .unwrap_or_else(|| "No snippet selected".into());
+    frame.render_widget(
+        Paragraph::new(properties).block(panel(" Properties ", focused)),
+        areas[0],
+    );
+    let entries: Vec<_> = app
+        .displayed_versions()
+        .map(|rev| ListItem::new(version_label(rev)))
+        .collect();
+    if entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No matching revisions").block(panel(" History ", focused)),
+            areas[1],
+        );
+    } else {
+        frame.render_stateful_widget(
+            list(entries, " History ", focused),
+            areas[1],
+            &mut app.right,
+        );
+    }
+}
+
+fn list<'a>(items: Vec<ListItem<'a>>, title: &'a str, focused: bool) -> List<'a> {
+    let highlight = if focused {
+        Style::default().add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default().add_modifier(Modifier::UNDERLINED)
+    };
+    List::new(items)
+        .block(panel(title, focused))
+        .highlight_style(highlight)
+}
+
+fn panel(title: &str, focused: bool) -> Block<'_> {
+    Block::bordered().title(title).border_style(if focused {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    })
+}

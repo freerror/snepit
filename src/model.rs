@@ -1,0 +1,269 @@
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Id = u64;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    #[default]
+    Draft,
+    Ready,
+    Reference,
+}
+
+impl Status {
+    pub const ALL: [Self; 3] = [Self::Draft, Self::Ready, Self::Reference];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Draft => "Draft",
+            Self::Ready => "Ready",
+            Self::Reference => "Reference",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub title: String,
+    pub notes: String,
+    pub parent: Option<Id>,
+    pub archived: bool,
+    pub modified: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub title: String,
+    pub body: String,
+    pub notes: String,
+    pub tags: BTreeSet<String>,
+    pub project: Option<Id>,
+    pub status: Status,
+    pub archived: bool,
+    pub modified: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Context {
+    pub name: String,
+    pub tags: BTreeSet<String>,
+}
+
+/// The most recently parked editor document, not yet applied to the collection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Draft {
+    Snippet(Option<Id>, Snippet),
+    Project(Option<Id>, Project),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Collection {
+    next_id: Id,
+    pub projects: BTreeMap<Id, Project>,
+    pub snippets: BTreeMap<Id, Snippet>,
+    pub contexts: Vec<Context>,
+    pub scratch: String,
+    pub draft: Option<Draft>,
+}
+
+impl Default for Collection {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            projects: BTreeMap::new(),
+            snippets: BTreeMap::new(),
+            contexts: ["Home", "Work"]
+                .into_iter()
+                .map(|name| Context {
+                    name: name.into(),
+                    tags: BTreeSet::from([name.to_lowercase()]),
+                })
+                .collect(),
+            scratch: String::new(),
+            draft: None,
+        }
+    }
+}
+
+impl Collection {
+    fn allocate(&mut self) -> Id {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub fn add_project(&mut self, project: Project) -> Id {
+        let id = self.allocate();
+        self.projects.insert(id, project);
+        id
+    }
+
+    pub fn add_snippet(&mut self, snippet: Snippet) -> Id {
+        let id = self.allocate();
+        self.snippets.insert(id, snippet);
+        id
+    }
+
+    pub fn project_path(&self, id: Id) -> String {
+        let mut parts = Vec::new();
+        let mut cursor = Some(id);
+        for _ in 0..self.projects.len() {
+            let Some(project) = cursor.and_then(|item| self.projects.get(&item)) else {
+                break;
+            };
+            parts.push(project.title.as_str());
+            cursor = project.parent;
+        }
+        parts.reverse();
+        parts.join(" / ")
+    }
+
+    pub fn within(&self, mut cursor: Option<Id>, ancestor: Id) -> bool {
+        for _ in 0..=self.projects.len() {
+            let Some(id) = cursor else { break };
+            if id == ancestor {
+                return true;
+            }
+            cursor = self.projects.get(&id).and_then(|project| project.parent);
+        }
+        false
+    }
+
+    pub fn delete_project(&mut self, id: Id) -> Result<()> {
+        ensure!(
+            !self.projects.values().any(|p| p.parent == Some(id))
+                && !self.snippets.values().any(|s| s.project == Some(id)),
+            "Move or delete this project's snippets and child projects first"
+        );
+        self.projects.remove(&id);
+        Ok(())
+    }
+
+    pub(crate) fn same_items(&self, other: &Self) -> bool {
+        self.snippets == other.snippets
+            && self.projects == other.projects
+            && self.contexts == other.contexts
+    }
+
+    pub(crate) fn with_current_workspace(&self, mut checkpoint: Self) -> Self {
+        checkpoint.next_id = checkpoint.next_id.max(self.next_id);
+        checkpoint.scratch.clone_from(&self.scratch);
+        checkpoint.draft.clone_from(&self.draft);
+        for (id, item) in &mut checkpoint.snippets {
+            if let Some(live) = self.snippets.get(id) {
+                item.modified = live.modified;
+            }
+        }
+        for (id, item) in &mut checkpoint.projects {
+            if let Some(live) = self.projects.get(id) {
+                item.modified = live.modified;
+            }
+        }
+        checkpoint
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.next_id > 0
+                && self
+                    .projects
+                    .keys()
+                    .chain(self.snippets.keys())
+                    .all(|id| *id > 0 && *id < self.next_id),
+            "Invalid item identifiers"
+        );
+        ensure!(
+            !self
+                .projects
+                .keys()
+                .any(|id| self.snippets.contains_key(id)),
+            "Project and snippet IDs overlap"
+        );
+        for (id, project) in &self.projects {
+            ensure!(
+                !project.title.trim().is_empty(),
+                "Project title is required"
+            );
+            self.check_project(project.parent)?;
+            ensure!(
+                !self.within(project.parent, *id),
+                "Project nesting would create a cycle"
+            );
+        }
+        for snippet in self.snippets.values() {
+            ensure!(
+                !snippet.title.trim().is_empty(),
+                "Snippet title is required"
+            );
+            self.check_project(snippet.project)?;
+        }
+        self.validate_draft()?;
+        self.validate_contexts()
+    }
+
+    fn validate_draft(&self) -> Result<()> {
+        let target_exists = match &self.draft {
+            Some(Draft::Snippet(Some(id), _)) => self.snippets.contains_key(id),
+            Some(Draft::Project(Some(id), _)) => self.projects.contains_key(id),
+            Some(Draft::Snippet(None, item)) => item
+                .project
+                .is_none_or(|id| self.projects.contains_key(&id)),
+            Some(Draft::Project(None, item)) => {
+                item.parent.is_none_or(|id| self.projects.contains_key(&id))
+            }
+            None => true,
+        };
+        ensure!(
+            target_exists,
+            "Resume or discard the parked draft before removing its item or project"
+        );
+        Ok(())
+    }
+
+    fn check_project(&self, id: Option<Id>) -> Result<()> {
+        ensure!(
+            id.is_none_or(|id| self.projects.contains_key(&id)),
+            "Project does not exist"
+        );
+        Ok(())
+    }
+
+    fn validate_contexts(&self) -> Result<()> {
+        let mut names = BTreeSet::new();
+        for context in &self.contexts {
+            let name = context.name.trim().to_lowercase();
+            ensure!(
+                !name.is_empty() && names.insert(name),
+                "Context names must be nonempty and unique"
+            );
+            ensure!(
+                !context.tags.is_empty(),
+                "A context must match at least one tag"
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stamp(&mut self, old: &Self, now: i64) {
+        for (id, item) in &mut self.snippets {
+            if old.snippets.get(id) != Some(item) {
+                item.modified = now;
+            }
+        }
+        for (id, item) in &mut self.projects {
+            if old.projects.get(id) != Some(item) {
+                item.modified = now;
+            }
+        }
+    }
+}
+
+pub fn parse_tags(input: &str) -> BTreeSet<String> {
+    input
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}

@@ -1,0 +1,269 @@
+use crate::tui::{
+    App,
+    app::{Nav, Pane},
+    labels::version_label,
+    modal::{Confirm, Modal, Target},
+};
+use anyhow::{Context, Result, ensure};
+use similar::TextDiff;
+use snepit::model::{Draft, Id};
+
+impl App {
+    pub fn target(&self) -> Result<Target> {
+        if self.focus == Pane::Left {
+            return match self.nav() {
+                Some(Nav::Project(Some(id))) => Ok(Target::Project(id)),
+                _ => anyhow::bail!("Select a project or move to the snippet pane"),
+            };
+        }
+        Ok(Target::Snippet(self.selected_snippet()?))
+    }
+
+    pub fn selected_snippet(&self) -> Result<Id> {
+        self.snippet_id().context("No snippet selected")
+    }
+
+    pub fn enter(&mut self) -> Result<()> {
+        match self.focus {
+            Pane::Left => {
+                if let Some(nav) = self.nav() {
+                    self.activate(nav);
+                }
+                Ok(())
+            }
+            Pane::Middle => self.edit(false),
+            Pane::Right => self.preview_revision(),
+        }
+    }
+
+    pub fn archive(&mut self) -> Result<()> {
+        self.archive_target(self.target()?)
+    }
+
+    pub fn archive_target(&mut self, target: Target) -> Result<()> {
+        let mut archived = false;
+        self.vault.update(|data| {
+            let flag = match target {
+                Target::Project(id) => {
+                    &mut data
+                        .projects
+                        .get_mut(&id)
+                        .context("Project is missing")?
+                        .archived
+                }
+                Target::Snippet(id) => {
+                    &mut data
+                        .snippets
+                        .get_mut(&id)
+                        .context("Snippet is missing")?
+                        .archived
+                }
+            };
+            *flag = !*flag;
+            archived = *flag;
+            Ok(())
+        })?;
+        if let Target::Project(id) = target
+            && self.filter.project == Some(id)
+        {
+            self.filter.project = None;
+        }
+        self.after_save(if archived {
+            "Archived (C shows archived items)"
+        } else {
+            "Restored to active items (C returns to active)"
+        });
+        Ok(())
+    }
+
+    pub fn confirm_delete(&mut self) -> Result<()> {
+        let target = self.target()?;
+        let name = match target {
+            Target::Project(id) => &self.data().projects[&id].title,
+            Target::Snippet(id) => &self.data().snippets[&id].title,
+        };
+        self.modal = Some(Modal::Confirm(
+            format!(
+                "Delete '{}' from the live vault? Earlier encrypted revisions remain.",
+                super::super::line(name)
+            ),
+            Confirm::Delete(target),
+        ));
+        Ok(())
+    }
+
+    pub fn confirm(&mut self, action: &Confirm) -> Result<()> {
+        match action {
+            Confirm::Discard => {
+                self.vault.update(|data| {
+                    data.draft = None;
+                    Ok(())
+                })?;
+                self.after_save("Draft discarded from live vault");
+            }
+            Confirm::Restore(revision) => {
+                self.vault.restore_body(revision)?;
+                self.after_save("Earlier content restored as a new revision");
+            }
+            Confirm::Delete(target) => self.delete(*target)?,
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, target: Target) -> Result<()> {
+        self.vault.update(|data| match target {
+            Target::Project(id) => data.delete_project(id),
+            Target::Snippet(id) => {
+                data.snippets.remove(&id);
+                Ok(())
+            }
+        })?;
+        if let Target::Project(id) = target
+            && self.filter.project == Some(id)
+        {
+            self.filter.project = None;
+        }
+        self.after_save("Deleted from live vault; older revisions are retained");
+        Ok(())
+    }
+
+    pub fn copy_snippet(&mut self) -> Result<()> {
+        let item = self.snippet().context("No snippet selected")?.clone();
+        let body = item.body.clone();
+        self.copied = Some(item);
+        self.copy_text(body);
+        Ok(())
+    }
+
+    pub fn copy_list(&mut self) {
+        self.copy_text(
+            self.snippets
+                .iter()
+                .map(|id| self.data().snippets[id].title.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+
+    pub fn paste_snippet(&mut self) -> Result<()> {
+        self.require_active_view()?;
+        let mut item = self.copied.clone().context("Copy a snippet with y first")?;
+        item.project = self.filter.project;
+        item.archived = false;
+        let mut id = 0;
+        self.vault.update(|data| {
+            id = data.add_snippet(item);
+            Ok(())
+        })?;
+        self.after_save("Copied snippet saved as a new item");
+        self.focus_saved_snippet(id);
+        Ok(())
+    }
+
+    pub fn require_active_view(&self) -> Result<()> {
+        ensure!(
+            !self.filter.archived,
+            "Press C to return to the active view before creating items"
+        );
+        Ok(())
+    }
+
+    pub fn focus_saved_snippet(&mut self, id: Id) {
+        self.select_snippet(id);
+        self.focus = Pane::Middle;
+        if self.snippet_id() != Some(id) {
+            self.notice = "Saved, but hidden by the current filters (Esc clears them)".into();
+        }
+    }
+
+    pub fn preview(&mut self) -> Result<()> {
+        if self.focus == Pane::Right {
+            return self.preview_revision();
+        }
+        match self.target()? {
+            Target::Project(id) => self.preview_project(id),
+            Target::Snippet(id) => {
+                let item = &self.data().snippets[&id];
+                self.modal = Some(Modal::preview(&item.title, item.body.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn preview_project(&mut self, id: Id) {
+        let data = self.data();
+        let project = &data.projects[&id];
+        let children = data
+            .projects
+            .values()
+            .filter(|p| p.parent == Some(id))
+            .map(|p| format!("  / {}{}", p.title, archived_label(p.archived)));
+        let snippets = data
+            .snippets
+            .values()
+            .filter(|s| s.project == Some(id))
+            .map(|s| format!("  • {}{}", s.title, archived_label(s.archived)));
+        let items = children.chain(snippets).collect::<Vec<_>>().join("\n");
+        self.modal = Some(Modal::preview(
+            &data.project_path(id),
+            format!("{}\n\nDirect children:\n{items}", project.notes),
+        ));
+    }
+
+    pub fn history_focus(&mut self) -> Result<()> {
+        self.selected_snippet()?;
+        self.focus = Pane::Right;
+        self.sync_history();
+        self.notice =
+            "History: Enter preview  •  x compare to current  •  R restore content".into();
+        Ok(())
+    }
+
+    fn preview_revision(&mut self) -> Result<()> {
+        let revision = self.revision().context("No version selected")?;
+        let old = self.vault.version(revision)?;
+        self.modal = Some(Modal::preview(
+            &format!("{} · {}", old.title, version_label(revision)),
+            old.body,
+        ));
+        Ok(())
+    }
+
+    pub fn compare(&mut self) -> Result<()> {
+        let revision = self.revision().context("No version selected")?;
+        let old = self.vault.version(revision)?;
+        let current = self.snippet().context("No snippet selected")?;
+        let diff = if old.body == current.body {
+            "No content differences.".into()
+        } else {
+            TextDiff::from_lines(&old.body, &current.body)
+                .unified_diff()
+                .header("selected revision", "current content")
+                .to_string()
+        };
+        self.modal = Some(Modal::preview("Compare content", diff));
+        Ok(())
+    }
+
+    pub fn confirm_restore(&mut self) -> Result<()> {
+        let revision = self.revision().context("No version selected")?.clone();
+        if let Some(Draft::Snippet(Some(id), _)) = &self.data().draft {
+            ensure!(
+                Some(*id) != self.snippet_id(),
+                "Resume or discard the affected draft before restoring content"
+            );
+        }
+        self.modal = Some(Modal::Confirm(
+            format!(
+                "Restore content from {}? This adds a new revision.",
+                &revision.hash()[..8]
+            ),
+            Confirm::Restore(revision),
+        ));
+        Ok(())
+    }
+}
+
+fn archived_label(archived: bool) -> &'static str {
+    if archived { " [archived]" } else { "" }
+}
