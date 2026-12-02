@@ -106,3 +106,4 @@
 - *Decided*: Mouse interaction complements keyboard navigation through clicking, selection and scrolling across panes and editors.
 - *Decided*: The app preserves locally saved snippets, drafts and scratch content across sessions.
 - *Decided*: Keyboard shortcuts remain consistent across the egui and Ratatui interfaces wherever practical.
+- *Decided*: `ctrl+a` selects all text in edit mode.
