@@ -38,6 +38,7 @@ pub struct App {
     pub middle: ListState,
     pub right: ListState,
     pub lists: [Rect; 3],
+    pub copy_button: Rect,
     pub modal: Option<Modal>,
     pub notice: String,
     pub copied: Option<Snippet>,
@@ -66,6 +67,7 @@ impl App {
             middle: ListState::default(),
             right: ListState::default(),
             lists: [Rect::ZERO; 3],
+            copy_button: Rect::ZERO,
             modal: None,
             notice: "w then a: add project  •  Alt+p shortcut".into(),
             copied: None,
@@ -196,17 +198,6 @@ impl App {
         self.sync();
     }
 
-    pub fn copy_text(&mut self, text: String) {
-        // Terminals have different OSC 52 limits. P can still paste a large snippet internally.
-        if text.len() > 60_000 {
-            self.notice =
-                "Too large for terminal clipboard (P still works after snippet copy)".into();
-        } else {
-            self.clipboard = Some(text);
-            self.notice = "Copy sent to terminal clipboard (requires OSC 52 support)".into();
-        }
-    }
-
     pub fn key(&mut self, key: KeyEvent) {
         let result = if let Some(mut modal) = self.modal.take() {
             let result = modal.key(self, key);
@@ -240,11 +231,19 @@ impl App {
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent) {
+        let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+        if mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            && self.copy_button.contains(pos)
+        {
+            if let Err(error) = self.copy_visible() {
+                self.notice = error.to_string();
+            }
+            return;
+        }
         if let Some(modal) = &mut self.modal {
             modal.mouse(mouse);
             return;
         }
-        let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
         let Some(index) = self.lists.iter().position(|rect| rect.contains(pos)) else {
             return;
         };

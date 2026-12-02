@@ -7,7 +7,8 @@ CAPTURE      a new snippet  •  w then a (or Alt+p) new project
 MANAGE       e edit  •  n notes  •  v preview  •  s status  •  m/M move/reparent
              r archive/unarchive (also in the project editor)  •  C archived view
              D delete from live vault with confirmation
-CLIPBOARD    y copy snippet body  •  Y copy visible titles  •  P duplicate last copied snippet
+CLIPBOARD    Click [Copy] or press y for the selected snippet body or open preview.
+             Y copy visible titles  •  P duplicate last copied snippet
              Terminal clipboard uses OSC 52; enable it in your terminal if needed.
 SEARCH       / search focused pane (projects, titles, properties + history)
              f search snippet body  •  # tags (all)  •  S status  •  o sort  •  Esc reset
@@ -21,7 +22,8 @@ EDITOR       i insert  •  a append  •  Tab/Shift+Tab fields  •  Ctrl+s sav
              Ctrl+x twice closes without saving (does not discard a parked draft).
              Bracketed paste inserts literally in either mode. Use Content or Notes for code.
              For exact multiline paste, your terminal must support bracketed paste.
-             Insert: Enter newline; Ctrl+z/y undo/redo. Normal: u/Ctrl+r, y copy, d clear.
+             Insert: Ctrl+a select entire field; Enter newline; Ctrl+z/y undo/redo.
+             Normal: u/Ctrl+r undo/redo, y copy field, d clear.
 SCRATCH      \\ focus scratch  •  Ctrl+s save  •  Esc normal, save/unfocus, then close.
 GENERAL      u undo / Ctrl+r redo session changes (adds history)
              ? help  •  Ctrl+l redraw  •  q or Ctrl+c quit (main screen)

@@ -1,3 +1,4 @@
+mod controls;
 mod paste;
 mod review;
 
