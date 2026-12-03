@@ -165,11 +165,13 @@ fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
     let mut app = open(&path)?;
     assert_eq!(app.data().scratch, "first line\n\n\tsecond line \n");
     press(&mut app, "U");
+    assert!(matches!(&app.modal, Some(Modal::Editor(editor)) if !editor.insert));
     key(&mut app, K::Tab);
     key(&mut app, K::Tab);
     press(&mut app, "i");
     app.paste("A journal command");
     save(&mut app);
+    assert_eq!(app.snippet().unwrap().body, "A journal command");
     assert!(app.data().draft.is_none());
     press(&mut app, "cG");
     key(&mut app, K::Enter);
