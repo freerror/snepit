@@ -37,8 +37,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_header(frame, app, header);
     draw_body(frame, app, body);
     let footer_text = format!(
-        "{}\n? help  •  a capture  •  w projects  •  / search  •  q quit",
-        line(&app.notice)
+        "{}\n? help  •  a {}  •  w projects  •  / search  •  q quit",
+        line(&app.notice),
+        if app.focused_project().is_some() {
+            "add subproject"
+        } else {
+            "capture"
+        }
     );
     frame.render_widget(
         Paragraph::new(footer_text).style(Style::default().fg(Color::Cyan)),

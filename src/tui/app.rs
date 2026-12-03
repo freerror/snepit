@@ -92,6 +92,12 @@ impl App {
             .and_then(|i| self.navigation.get(i))
             .copied()
     }
+    pub fn focused_project(&self) -> Option<Id> {
+        match (self.focus, self.nav()) {
+            (Pane::Left, Some(Nav::Project(id))) => id,
+            _ => None,
+        }
+    }
     pub fn snippet_id(&self) -> Option<Id> {
         self.middle
             .selected()

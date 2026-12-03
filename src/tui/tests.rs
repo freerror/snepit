@@ -165,6 +165,33 @@ fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
 }
 
 #[test]
+fn sidebar_add_uses_the_highlighted_project_not_the_active_filter() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_project(&mut app, "Alpha");
+    create_project(&mut app, "Beta");
+    press(&mut app, "hG");
+    key(&mut app, K::Enter); // Activate Beta and return to the snippet pane.
+    let active = app.filter.project.unwrap();
+    press(&mut app, "hka"); // Highlight Alpha without activating it.
+    app.paste("Child");
+    save(&mut app);
+    assert_eq!(app.filter.project, Some(active));
+    assert!(app.data().snippets.is_empty());
+    assert!(
+        app.data()
+            .projects
+            .keys()
+            .any(|&id| app.data().project_path(id) == "Alpha / Child")
+    );
+
+    press(&mut app, "l");
+    create_snippet(&mut app, "Snippet in Beta", "body");
+    assert_eq!(app.snippet().unwrap().project, Some(active));
+    Ok(())
+}
+
+#[test]
 fn switching_from_archived_project_clears_creation_scope() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);

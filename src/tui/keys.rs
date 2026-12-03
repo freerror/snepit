@@ -66,7 +66,7 @@ impl App {
             return Ok(());
         }
         if key.modifiers.contains(M::ALT) && key.code == K::Char('p') {
-            return self.create_project();
+            return self.create_project(self.filter.project);
         }
         if let Some(nav) = motion(&mut self.pending_g, key) {
             self.move_in_pane(nav);
@@ -148,7 +148,7 @@ impl App {
     fn item_key(&mut self, code: K) -> Result<()> {
         match code {
             K::Enter => self.enter()?,
-            K::Char('a') => self.capture()?,
+            K::Char('a') => self.add_at_selection()?,
             K::Char('e') => self.edit(false)?,
             K::Char('n') => self.edit(true)?,
             K::Char('v') => self.preview()?,

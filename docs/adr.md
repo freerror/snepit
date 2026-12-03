@@ -61,7 +61,7 @@
 - *Decided*: The middle pane lists snippets with a title and a monospace code or content preview.
 - *Decided*: The right pane presents the selected snippet's properties and searchable version history.
 - *Decided*: Keyboard navigation follows a consistent Vim-like paradigm across all panes, editors and pickers.
-- *Decided*: `a` captures a new snippet.
+- *Decided*: With the left pane focused, `a` adds a child project under the highlighted project. On “All projects”, on context rows, or in another pane, `a` captures a snippet.
 - *Decided*: `enter` or `e` edits the selected snippet.
 - *Decided*: `n` edits snippet or project notes.
 - *Decided*: `\` toggles the scratch buffer.

@@ -4,6 +4,20 @@ use super::*;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{buffer::Buffer, layout::Position};
 
+#[test]
+fn add_on_sidebar_rows_without_a_project_still_captures_snippets() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    // With no projects, the final sidebar row is “All projects”.
+    for (keys, title) in [("hG", "From all projects"), ("hggj", "From a context")] {
+        press(&mut app, keys);
+        create_snippet(&mut app, title, "body");
+        assert_eq!(app.snippet().unwrap().title, title);
+    }
+    assert!(app.data().projects.is_empty());
+    Ok(())
+}
+
 fn select_all(app: &mut App) {
     app.key(KeyEvent::new(K::Char('a'), M::CONTROL));
 }

@@ -123,7 +123,7 @@ impl Picker {
             K::Char('/') => self.searching = true,
             K::Char('a') if key.modifiers.is_empty() => match self.kind {
                 PickerKind::Project => {
-                    app.create_project()?;
+                    app.create_project(app.filter.project)?;
                     return Ok(true);
                 }
                 PickerKind::Context => {

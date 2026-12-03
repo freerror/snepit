@@ -5,7 +5,7 @@ use crate::tui::{
     modal::{Confirm, Modal, Target},
 };
 use anyhow::{Context as _, Result, ensure};
-use snepit::model::{Context, Draft, Project, Snippet};
+use snepit::model::{Context, Draft, Id, Project, Snippet};
 
 impl App {
     fn editor(&mut self, document: Document, notes: bool, insert: bool) {
@@ -23,8 +23,12 @@ impl App {
         Ok(())
     }
 
-    pub fn capture(&mut self) -> Result<()> {
-        let destination = self.creation_destination()?;
+    pub fn add_at_selection(&mut self) -> Result<()> {
+        if let Some(parent) = self.focused_project() {
+            return self.create_project(Some(parent));
+        }
+        let destination = self.filter.project;
+        self.check_creation_destination(destination)?;
         let mut tags = self.filter.tags.clone();
         if let Some(context) = self
             .filter
@@ -42,10 +46,10 @@ impl App {
         self.edit_item(Draft::Snippet(None, snippet), false)
     }
 
-    pub fn create_project(&mut self) -> Result<()> {
-        let destination = self.creation_destination()?;
+    pub fn create_project(&mut self, parent: Option<Id>) -> Result<()> {
+        self.check_creation_destination(parent)?;
         let project = Project {
-            parent: destination,
+            parent,
             ..Project::default()
         };
         self.edit_item(Draft::Project(None, project), false)
