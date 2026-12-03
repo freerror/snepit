@@ -32,14 +32,13 @@ fn save(app: &mut App) {
 
 fn create_project(app: &mut App, title: &str) {
     app.key(KeyEvent::new(K::Char('p'), M::ALT));
-    press(app, "i");
-    app.paste(title);
+    press(app, title);
     save(app);
 }
 
 fn create_snippet(app: &mut App, title: &str, body: &str) {
-    press(app, "ai");
-    app.paste(title);
+    press(app, "a");
+    press(app, title);
     key(app, K::Tab);
     key(app, K::Tab);
     app.paste(body);
@@ -48,6 +47,29 @@ fn create_snippet(app: &mut App, title: &str, body: &str) {
 
 fn open(path: &Path) -> Result<App> {
     Ok(App::new(Vault::open(path, fixture_key())?))
+}
+
+#[test]
+fn new_items_accept_typing_and_existing_items_open_in_normal() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    for (add, reopen) in [("a", "e"), ("wa", "wGe")] {
+        press(&mut app, add);
+        press(&mut app, "idea"); // The initial `i` is text, not a command.
+        key(&mut app, K::Esc);
+        assert!(
+            matches!(&app.modal, Some(Modal::Editor(e)) if !e.insert && e.fields[0].value() == "idea")
+        );
+        assert!(app.data().draft.is_none());
+        save(&mut app);
+        press(&mut app, reopen);
+        assert!(
+            matches!(&app.modal, Some(Modal::Editor(e)) if !e.insert && e.fields[0].value() == "idea")
+        );
+        key(&mut app, K::Esc);
+        assert!(app.modal.is_none());
+    }
+    Ok(())
 }
 
 #[test]
@@ -60,8 +82,7 @@ fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
     save(&mut app);
     press(&mut app, "wG");
     key(&mut app, K::Enter);
-    press(&mut app, "wai");
-    app.paste("Child");
+    press(&mut app, "waChild");
     save(&mut app);
     press(&mut app, "wG");
     key(&mut app, K::Enter);
@@ -126,8 +147,7 @@ fn parked_draft_scratch_and_context_survive_restart() -> Result<()> {
     save(&mut app);
     press(&mut app, "cG");
     key(&mut app, K::Enter);
-    press(&mut app, "ai");
-    app.paste("Journal");
+    press(&mut app, "aJournal");
     key(&mut app, K::Esc);
     key(&mut app, K::Esc);
     assert!(app.data().draft.is_some());
@@ -219,8 +239,7 @@ fn archived_draft_destination_is_rejected_at_save() -> Result<()> {
     press(&mut app, "wG");
     key(&mut app, K::Enter);
     let id = app.filter.project.unwrap();
-    press(&mut app, "ai");
-    app.paste("Parked snippet");
+    press(&mut app, "aParked snippet");
     key(&mut app, K::Esc);
     key(&mut app, K::Esc);
     app.archive_target(super::modal::Target::Project(id))?;

@@ -43,7 +43,7 @@ def run(binary, vault, body, notes):
         assert b"\x1b[?1002h" in modes and b"\x1b[?1006h" in modes
         assert b"\x1b[?1004h" in modes  # receive focus loss even if release is missed
         assert b"\x1b[?1003h" not in modes  # never subscribe to hover
-        os.write(fd, b"aiExample\t\t" + paste(body) + b"\t" + paste(notes) + b"\x13v")
+        os.write(fd, b"aExample\t\t" + paste(body) + b"\t" + paste(notes) + b"\x13v")
         # In the preview the first line begins at column 4 with two spaces then 'fn'.
         os.write(fd, b"\x1b[<0;6;4M\x1b[<32;7;4M\x1b[<0;7;4m")
         expect(fd, b"\x1b]52;c;Zm4=\x1b\\")  # OSC 52 payload decodes to 'fn'

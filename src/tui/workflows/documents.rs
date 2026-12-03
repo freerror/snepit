@@ -19,7 +19,8 @@ impl App {
             self.data().draft.is_none(),
             "Resume the parked draft with U or discard it with X first"
         );
-        self.editor(Document::Item(item), notes, false);
+        let creating = matches!(item, Draft::Project(None, _) | Draft::Snippet(None, _));
+        self.editor(Document::Item(item), notes, creating);
         Ok(())
     }
 

@@ -49,7 +49,7 @@ fn select_all_replaces_only_the_focused_field() -> Result<()> {
 fn wheel_after_select_all_preserves_the_selection() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
-    press(&mut app, "aiTitle");
+    press(&mut app, "aTitle");
     key(&mut app, K::Tab);
     key(&mut app, K::Tab);
     app.paste("one\ntwo\nend");
@@ -76,7 +76,7 @@ fn wheel_after_select_all_preserves_the_selection() -> Result<()> {
 fn select_all_includes_the_end_of_long_lines() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
-    press(&mut app, "aiTitle");
+    press(&mut app, "aTitle");
     key(&mut app, K::Tab);
     key(&mut app, K::Tab);
     app.paste(&"x".repeat(70_000));
@@ -204,7 +204,7 @@ fn editor_click_positions_the_cursor_but_a_drag_only_copies() -> Result<()> {
     use MouseEventKind::*;
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
-    press(&mut app, "aiTitle");
+    press(&mut app, "aTitle");
     key(&mut app, K::Tab);
     key(&mut app, K::Tab);
     app.paste("hidden\nlines\nabove\nここend");

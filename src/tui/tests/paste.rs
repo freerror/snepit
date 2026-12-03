@@ -4,7 +4,7 @@ use super::*;
 fn default_title_rejects_multiline_paste_without_changing_it() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
-    press(&mut app, "aiExample");
+    press(&mut app, "aExample");
     for text in ["foo\rbar", "foo\nbar", "foo\r\nbar"] {
         app.paste(text);
         assert!(app.notice.contains("Content or Notes"));

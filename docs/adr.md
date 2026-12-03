@@ -94,7 +94,7 @@
 - *Decided*: `ctrl+p` and `:` open the command palette, including backup, restore and synchronisation actions.
 - *Decided*: `ctrl+l` redraws the terminal interface.
 - *Decided*: `q` and `ctrl+c` quit the app from normal mode.
-- *Decided*: Forms use `i` to enter edit mode and `ctrl+s` to save.
+- *Decided*: New project and snippet forms start in Insert; opening an existing item or resuming a draft starts in Normal. `esc` leaves Insert without closing the form, `i` re-enters Insert, and `ctrl+s` saves.
 - *Decided*: Snippet and notes editors use `enter` to insert a newline and `ctrl+s` to save.
 - Bracketed terminal paste inserts into the focused editor field in either mode. Content, notes and scratch keep tabs, spacing and line breaks. New fields use LF; existing fields keep their uniform LF, CRLF or CR convention. Fields with mixed endings or non-displayable controls are read-only to avoid changing stored text. A paste the field cannot represent is rejected without changing it.
 - *Decided*: In edit mode, `ctrl+a` selects all text in the focused field. `ctrl+z` undoes and `ctrl+y` or `ctrl+shift+z` redoes edits.

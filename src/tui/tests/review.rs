@@ -7,7 +7,7 @@ fn second_session_cannot_open_while_first_has_unsaved_editor_work() -> Result<()
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
     let mut first = App::new(Vault::init(&path, fixture_key())?);
-    press(&mut first, "ai");
+    press(&mut first, "a");
     first.paste("Unsaved title");
     let err = open(&path).err().context("second session must not open")?;
     assert!(err.to_string().contains("Vault is already open"));

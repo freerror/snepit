@@ -20,7 +20,8 @@ SCOPES       w project picker (a add, e edit, v preview)  •  c contexts (a add
              Pickers: / search, Enter leaves search then Enter selects.
 HISTORY      H focus history  •  Enter/v preview  •  x compare with current  •  R restore body
              Restore appends a revision; delete is not a secure erase of history.
-EDITOR       i insert  •  a append  •  Tab/Shift+Tab fields  •  Ctrl+s save
+EDITOR       New projects and snippets start in Insert; existing items open in Normal.
+             i insert  •  a append  •  Tab/Shift+Tab fields  •  Ctrl+s save
              Esc exits insert; Esc in normal parks item changes. U resume, X discard.
              Ctrl+x twice closes without saving (does not discard a parked draft).
              Bracketed paste inserts literally in either mode. Use Content or Notes for code.
