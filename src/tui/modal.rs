@@ -9,7 +9,7 @@ use anyhow::Result;
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers as M};
 use ratatui::widgets::ListState;
 use snepit::{
-    Revision,
+    Revision, SnippetRecovery,
     model::{Id, Status},
     query::fuzzy,
 };
@@ -158,7 +158,7 @@ pub enum Confirm {
     Delete(Target),
     Restore(Revision),
     RecoverProject(Id),
-    RecoverSnippet(Id),
+    RecoverSnippet(Box<SnippetRecovery>),
     Discard,
 }
 

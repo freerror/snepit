@@ -70,7 +70,7 @@
 - *Decided*: `P` pastes a copied snippet.
 - *Decided*: `m` or `M` moves snippets between projects or reparents projects.
 - *Decided*: `r` archives or restores the selected snippet or project.
-- *Decided*: `D` deletes the selected snippet or project following confirmation. In Snippets, `R` lists deleted snippets from encrypted history; select one, press `enter`, then `y` to recover it. If its project is missing, recover the project first with `w` then `R`. In History, `R` still restores only the selected revision’s content.
+- *Decided*: `D` deletes the selected snippet or project following confirmation. In Snippets, `R` lists deleted snippets from encrypted history; select one, press `enter`, then `y` to recover it. If its project was deleted, recover the project first with `w` then `R`. If the project is absent from the recovery catalog, confirm recovery to Unfiled instead. In History, `R` still restores only the selected revision’s content.
 - *Decided*: `b` marks individual snippets and `B` opens batch actions.
 - *Decided*: `y` or the top-right `[Copy]` button copies the selected snippet's content (the displayed version in a preview). `Y` copies the visible snippet list.
 - *Decided*: `↑` and `↓` or `j` and `k` navigate items within the active pane.

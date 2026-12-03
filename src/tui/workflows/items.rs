@@ -106,10 +106,14 @@ impl App {
                 self.after_save("Earlier content restored as a new revision");
             }
             Confirm::Delete(target) => self.delete(*target)?,
-            Confirm::RecoverSnippet(id) => {
-                self.vault.recover_snippet(*id)?;
-                self.after_save("Snippet recovered from history");
-                self.focus_saved_snippet(*id);
+            Confirm::RecoverSnippet(plan) => {
+                let id = self.vault.apply_snippet_recovery(plan)?;
+                self.after_save(if plan.needs_unfiled() {
+                    "Snippet recovered to Unfiled"
+                } else {
+                    "Snippet recovered from history"
+                });
+                self.focus_saved_snippet(id);
             }
             Confirm::RecoverProject(id) => {
                 self.vault.recover_project(*id)?;
@@ -202,7 +206,15 @@ impl App {
         self.select_snippet(id);
         self.focus = Pane::Middle;
         if self.snippet_id() != Some(id) {
-            self.notice = "Saved, but hidden by the current filters (Esc clears them)".into();
+            let item = &self.data().snippets[&id];
+            let hint = if !item.archived {
+                "; hidden by filters (Esc clears them)"
+            } else if self.filter.matches_scope(self.data(), item) {
+                "; C for archived snippets"
+            } else {
+                "; Esc then C for archived snippets"
+            };
+            self.notice.push_str(hint);
         }
     }
 

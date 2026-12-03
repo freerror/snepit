@@ -44,7 +44,10 @@ fn recover_last_snippet_after_restart_without_reverting_workspace() -> Result<()
     key(&mut app, K::Enter);
     press(&mut app, "y");
     assert!(app.modal.is_none(), "{}", app.notice);
-    assert!(app.notice.contains("hidden"));
+    assert!(app.notice.contains("recovered") && app.notice.contains("; C for archived"));
+    assert!(app.snippet_id().is_none());
+    press(&mut app, "C");
+    assert_eq!(app.snippet_id(), Some(id));
     assert_eq!(app.vault.history(id)?[0].action, "Restored version");
     drop(app);
 
@@ -118,13 +121,55 @@ fn leaving_a_cold_recovery_list_does_not_interrupt_the_next_editor() -> Result<(
 }
 
 #[test]
+fn undone_project_creation_offers_confirmed_unfiled_recovery_after_restart() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("vault.git");
+    let mut app = App::new(Vault::init(&path, fixture_key())?);
+    create_project(&mut app, "Tools");
+    press(&mut app, "wG");
+    key(&mut app, K::Enter);
+    create_snippet(&mut app, "Build", "make test");
+    let id = app.snippet_id().unwrap();
+    assert!(app.data().snippets[&id].project.is_some());
+    press(&mut app, "uu");
+    drop(app);
+
+    let mut app = open(&path)?;
+    assert!(app.data().projects.is_empty() && app.vault.deleted_projects().count() == 0);
+    press(&mut app, "R");
+    app.finish_history();
+    key(&mut app, K::Enter);
+    assert!(matches!(&app.modal, Some(Modal::Confirm(message, _)) if message.contains("Unfiled")));
+    press(&mut app, "n");
+    assert!(app.vault.recover_snippet(id).is_err()); // No implicit reassignment.
+    assert!(app.data().snippets.is_empty());
+    press(&mut app, "R");
+    key(&mut app, K::Enter);
+    press(&mut app, "y");
+    assert_eq!(app.snippet_id(), Some(id));
+    drop(app);
+
+    let app = open(&path)?;
+    let saved = &app.data().snippets[&id];
+    assert_eq!(saved.project, None);
+    assert_eq!(saved.body, "make test");
+    assert!(app.data().projects.is_empty());
+    Ok(())
+}
+
+#[test]
 fn missing_project_must_be_recovered_before_its_deleted_snippet() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut vault = Vault::init(&temp.path().join("vault.git"), fixture_key())?;
-    let (mut project, mut id) = (0, 0);
+    let (mut root, mut project, mut id) = (0, 0, 0);
     vault.update(|data| {
+        root = data.add_project(Project {
+            title: "Root".into(),
+            ..Project::default()
+        });
         project = data.add_project(Project {
             title: "Parent".into(),
+            parent: Some(root),
             ..Project::default()
         });
         id = data.add_snippet(Snippet {
@@ -138,7 +183,7 @@ fn missing_project_must_be_recovered_before_its_deleted_snippet() -> Result<()> 
         data.snippets.remove(&id);
         Ok(())
     })?;
-    vault.delete_project(project)?;
+    vault.delete_project(root)?; // Only the root is listed; its child is still recoverable.
     assert!(
         vault
             .recover_snippet(id)
@@ -146,7 +191,7 @@ fn missing_project_must_be_recovered_before_its_deleted_snippet() -> Result<()> 
             .to_string()
             .contains("w then R")
     );
-    vault.recover_project(project)?;
+    vault.recover_project(root)?;
     vault.recover_snippet(id)?;
     assert_eq!(vault.collection().snippets[&id].project, Some(project));
     assert_eq!(vault.cached_deleted_snippets().unwrap().count(), 0);

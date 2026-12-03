@@ -15,7 +15,7 @@ mod sql;
 mod tests;
 mod undo;
 use history::{ActivityMap, Index, changes, read_activity};
-pub use history::{HistoryJob, PreparedHistory, Revision};
+pub use history::{HistoryJob, PreparedHistory, Revision, SnippetRecovery};
 use undo::SessionHistory;
 
 const BRANCH: &str = "refs/heads/vault";

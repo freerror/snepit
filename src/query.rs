@@ -1,5 +1,5 @@
 //! Collection queries shared by terminal and future frontends.
-use crate::model::{Collection, Id, Status};
+use crate::model::{Collection, Id, Snippet, Status};
 use std::{cmp::Reverse, collections::BTreeSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -22,20 +22,22 @@ pub struct Filter {
 }
 
 impl Filter {
-    pub fn snippets(&self, data: &Collection) -> Vec<Id> {
+    /// Match all snippet filters except the active/archived view toggle.
+    pub fn matches_scope(&self, data: &Collection, item: &Snippet) -> bool {
         let context = self.context.and_then(|i| data.contexts.get(i));
+        self.status.is_none_or(|status| item.status == status)
+            && self.project.is_none_or(|id| data.within(item.project, id))
+            && self.tags.is_subset(&item.tags)
+            && context.is_none_or(|ctx| ctx.tags.is_subset(&item.tags))
+            && fuzzy(&self.title, &item.title)
+            && fuzzy(&self.content, &item.body)
+    }
+
+    pub fn snippets(&self, data: &Collection) -> Vec<Id> {
         let mut ids: Vec<_> = data
             .snippets
             .iter()
-            .filter(|(_, s)| {
-                s.archived == self.archived
-                    && self.status.is_none_or(|status| s.status == status)
-                    && self.project.is_none_or(|id| data.within(s.project, id))
-                    && self.tags.is_subset(&s.tags)
-                    && context.is_none_or(|ctx| ctx.tags.is_subset(&s.tags))
-                    && fuzzy(&self.title, &s.title)
-                    && fuzzy(&self.content, &s.body)
-            })
+            .filter(|(_, s)| s.archived == self.archived && self.matches_scope(data, s))
             .map(|(id, s)| (*id, s.title.to_lowercase(), s.modified))
             .collect();
         order(&mut ids, self.sort)

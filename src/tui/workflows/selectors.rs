@@ -198,9 +198,15 @@ impl App {
         match (kind, value) {
             (PickerKind::Context | PickerKind::Project, Value::Nav(nav)) => self.activate(nav),
             (PickerKind::DeletedSnippets, Value::DeletedSnippet(id)) => {
+                let plan = self.vault.prepare_snippet_recovery(id)?;
+                let message = if plan.needs_unfiled() {
+                    format!("Original project unavailable. Recover snippet #{id} to Unfiled?")
+                } else {
+                    format!("Recover snippet #{id} as a new revision?")
+                };
                 self.modal = Some(Modal::Confirm(
-                    format!("Recover snippet #{id} as a new revision?"),
-                    Confirm::RecoverSnippet(id),
+                    message,
+                    Confirm::RecoverSnippet(Box::new(plan)),
                 ));
             }
             (PickerKind::DeletedProjects, Value::DeletedProject(id)) => {

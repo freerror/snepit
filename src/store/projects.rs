@@ -11,6 +11,22 @@ impl Vault {
             .map(|(&id, entry)| (id, entry.path.as_str()))
     }
 
+    // The catalog lists only subtree roots; their descendants are in the encrypted snapshots.
+    pub(super) fn catalog_contains_project(&self, project: Id) -> Result<bool> {
+        let catalog = &self.collection().deleted_projects;
+        if catalog.contains_key(&project) {
+            return Ok(true);
+        }
+        for (&root, entry) in catalog {
+            let commit = self.repo.find_commit(Oid::from_str(&entry.revision)?)?;
+            let old = read_snapshot(&self.repo, &self.secret, &commit)?;
+            if old.collection.within(Some(project), root) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Cascade project deletion to its descendants and their snippets in one revision.
     pub fn delete_project(&mut self, id: Id) -> Result<()> {
         let (projects, snippets) = self.collection().subtree(id)?;

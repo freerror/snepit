@@ -1,4 +1,5 @@
 mod recovery;
+pub use recovery::SnippetRecovery;
 
 use super::{Snapshot, Vault, read_snapshot, sql};
 use crate::model::{Collection, Id};
