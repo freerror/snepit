@@ -2,6 +2,7 @@ mod controls;
 mod paste;
 mod project_recovery;
 mod review;
+mod snippet_recovery;
 
 use super::{App, app::Pane, modal::Modal, view};
 use anyhow::Result;

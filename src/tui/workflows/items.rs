@@ -106,6 +106,11 @@ impl App {
                 self.after_save("Earlier content restored as a new revision");
             }
             Confirm::Delete(target) => self.delete(*target)?,
+            Confirm::RecoverSnippet(id) => {
+                self.vault.recover_snippet(*id)?;
+                self.after_save("Snippet recovered from history");
+                self.focus_saved_snippet(*id);
+            }
             Confirm::RecoverProject(id) => {
                 self.vault.recover_project(*id)?;
                 self.after_save("Project and its contents recovered from history");
@@ -125,7 +130,7 @@ impl App {
                     data.snippets.remove(&id);
                     Ok(())
                 })?;
-                self.after_save("Deleted from live vault; older revisions are retained");
+                self.after_save("Snippet deleted; press R in Snippets to recover it");
             }
         }
         Ok(())

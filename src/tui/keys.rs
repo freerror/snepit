@@ -162,6 +162,7 @@ impl App {
             K::Char('H') => self.history_focus()?,
             K::Char('x') if self.focus == Pane::Right => self.compare()?,
             K::Char('R') if self.focus == Pane::Right => self.confirm_restore()?,
+            K::Char('R') => self.deleted_snippet_picker(),
             K::Char('\\') => self.scratch(),
             K::Char('U') => self.resume_draft()?,
             K::Char('X') => self.confirm_discard()?,

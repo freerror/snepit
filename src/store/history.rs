@@ -1,4 +1,6 @@
-use super::{Vault, read_snapshot, sql};
+mod recovery;
+
+use super::{Snapshot, Vault, read_snapshot, sql};
 use crate::model::{Collection, Id};
 use anyhow::{Context, Result, ensure};
 use git2::{Oid, Repository};
@@ -77,10 +79,16 @@ struct Entry {
 }
 
 #[derive(Default, Serialize, Deserialize)]
+struct SnippetHistory {
+    title: String,
+    entries: Vec<Entry>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Index {
     head: String,
     // Oldest first, allowing constant-growth appends to each snippet's history.
-    snippets: BTreeMap<Id, Vec<Entry>>,
+    snippets: BTreeMap<Id, SnippetHistory>,
     #[serde(skip)]
     pending: usize,
 }
@@ -91,16 +99,20 @@ impl Index {
         sql::unseal(repo.path(), secret, &bytes).ok()
     }
 
-    pub(super) fn append(&mut self, id: Oid, timestamp: i64, activity: &ActivityMap) -> bool {
-        self.head = id.to_string();
-        self.record(id, timestamp, activity);
+    pub(super) fn append(&mut self, id: Oid, timestamp: i64, snapshot: &Snapshot) -> bool {
+        self.record(id, timestamp, snapshot);
         self.pending += 1;
         self.pending.is_multiple_of(CHECKPOINT_INTERVAL)
     }
 
-    fn record(&mut self, id: Oid, timestamp: i64, activity: &ActivityMap) {
-        for (&snippet, &activity) in activity {
-            self.snippets.entry(snippet).or_default().push(Entry {
+    fn record(&mut self, id: Oid, timestamp: i64, snapshot: &Snapshot) {
+        self.head = id.to_string();
+        for (&snippet, &activity) in &snapshot.activity {
+            let history = self.snippets.entry(snippet).or_default();
+            if let Some(item) = snapshot.collection.snippets.get(&snippet) {
+                history.title.clone_from(&item.title);
+            }
+            history.entries.push(Entry {
                 hash: id.to_string(),
                 timestamp,
                 activity,
@@ -132,52 +144,39 @@ impl Index {
         let base = checkpoint
             .as_ref()
             .and_then(|index| Oid::from_str(&index.head).ok());
-        let mut index = Self {
-            head: head.to_string(),
-            ..Self::default()
-        };
+        let mut pending = Vec::new();
         let mut cursor = Some(head);
-        while let Some(id) = cursor {
+        let mut index = loop {
             ensure!(!cancelled(), "History load cancelled");
+            let Some(id) = cursor else {
+                break Self::default();
+            };
             if Some(id) == base
                 && let Some(checkpoint) = checkpoint
             {
-                if id == head {
-                    return Ok(checkpoint);
-                }
-                let index = index.extend_checkpoint(checkpoint);
-                index.cache(repo, secret);
-                return Ok(index);
+                break checkpoint;
             }
-            let commit = repo.find_commit(id)?;
-            let snapshot = read_snapshot(repo, secret, &commit)?;
-            index.record(id, commit.time().seconds(), &snapshot.activity);
-            cursor = commit.parent_ids().next();
+            pending.push(id);
+            cursor = repo.find_commit(id)?.parent_ids().next();
+        };
+        if !pending.is_empty() {
+            // Replay oldest first: a deletion retains the last live title.
+            for id in pending.into_iter().rev() {
+                ensure!(!cancelled(), "History load cancelled");
+                let commit = repo.find_commit(id)?;
+                let snapshot = read_snapshot(repo, secret, &commit)?;
+                index.record(id, commit.time().seconds(), &snapshot);
+            }
+            index.cache(repo, secret);
         }
-        for entries in index.snippets.values_mut() {
-            entries.reverse();
-        }
-        index.cache(repo, secret);
         Ok(index)
-    }
-
-    fn extend_checkpoint(self, mut checkpoint: Self) -> Self {
-        for (snippet, entries) in self.snippets {
-            checkpoint
-                .snippets
-                .entry(snippet)
-                .or_default()
-                .extend(entries.into_iter().rev());
-        }
-        checkpoint.head = self.head;
-        checkpoint
     }
 
     fn revisions(&self, snippet: Id) -> Result<Vec<Revision>> {
         self.snippets
             .get(&snippet)
             .into_iter()
-            .flatten()
+            .flat_map(|history| &history.entries)
             .rev()
             .map(|entry| {
                 Ok(Revision {
@@ -241,15 +240,16 @@ impl Vault {
     }
 
     pub fn history(&self, snippet: Id) -> Result<Vec<Revision>> {
+        self.history_index()?.revisions(snippet)
+    }
+
+    fn history_index(&self) -> Result<&Index> {
         if self.index.get().is_none() {
             let head = self.head.context("Vault has no committed snapshot")?;
             let index = Index::rebuild(&self.repo, &self.secret, head, || false)?;
             let _ = self.index.set(index);
         }
-        self.index
-            .get()
-            .context("Vault history unavailable")?
-            .revisions(snippet)
+        self.index.get().context("Vault history unavailable")
     }
 }
 

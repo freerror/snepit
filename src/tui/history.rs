@@ -1,4 +1,4 @@
-use super::App;
+use super::{App, modal::Modal};
 use anyhow::Result;
 use snepit::PreparedHistory;
 use std::{
@@ -29,7 +29,8 @@ impl App {
     pub fn start_history(&mut self) {
         if self.history_load.worker.is_some()
             || self.history_load.failed
-            || self.snippet_id().is_none()
+            || (self.snippet_id().is_none()
+                && !matches!(self.modal, Some(Modal::LoadingDeletedSnippets)))
         {
             return;
         }
@@ -81,6 +82,9 @@ impl App {
             Ok(Ok(history)) => {
                 self.vault.accept_history(history);
                 self.sync_history();
+                if matches!(self.modal, Some(Modal::LoadingDeletedSnippets)) {
+                    self.deleted_snippet_picker();
+                }
             }
             Ok(Err(error)) => self.history_failed(format_args!("{error:#}")),
             Err(_) => self.history_failed("worker stopped unexpectedly"),
@@ -88,6 +92,9 @@ impl App {
     }
 
     pub(super) fn history_failed(&mut self, error: impl std::fmt::Display) {
+        if matches!(self.modal, Some(Modal::LoadingDeletedSnippets)) {
+            self.modal = None;
+        }
         self.history_load.failed = true;
         self.notice = format!("History unavailable: {error}");
     }

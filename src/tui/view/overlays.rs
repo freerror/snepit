@@ -19,6 +19,14 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect, pointer: &mut 
         vertical: 0,
     });
     match modal {
+        Modal::LoadingDeletedSnippets => {
+            let rect = centered(area, 3);
+            frame.render_widget(Clear, rect);
+            frame.render_widget(
+                Paragraph::new("Loading deleted snippets…  Esc cancel").block(Block::bordered()),
+                rect,
+            );
+        }
         Modal::Editor(editor) => {
             draw_editor(frame, editor, area);
             for field in &editor.fields {

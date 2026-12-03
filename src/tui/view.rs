@@ -198,7 +198,7 @@ fn snippet_row(item: &snepit::model::Snippet) -> ListItem<'static> {
 fn draw_middle(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     if app.snippets.is_empty() {
         let text = if app.data().snippets.is_empty() {
-            "No snippets yet. Focus the Snippets pane and press a to capture one."
+            "No snippets. Focus the Snippets pane: a to capture, R to recover a deleted snippet."
         } else {
             "No matches. Press Esc to clear filters or C to switch archive view."
         };

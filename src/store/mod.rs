@@ -171,7 +171,7 @@ impl Vault {
         self.head = Some(id);
         self.snapshot = next;
         if let Some(index) = self.index.get_mut()
-            && index.append(id, signer.when().seconds(), &self.snapshot.activity)
+            && index.append(id, signer.when().seconds(), &self.snapshot)
         {
             index.cache(&self.repo, &self.secret);
         }

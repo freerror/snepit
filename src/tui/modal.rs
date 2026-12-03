@@ -45,6 +45,7 @@ impl PromptKind {
 pub enum PickerKind {
     Project,
     DeletedProjects,
+    DeletedSnippets,
     Context,
     Move(Target),
     SetStatus(Id),
@@ -55,6 +56,7 @@ pub enum PickerKind {
 pub enum Value {
     Nav(Nav),
     DeletedProject(Id),
+    DeletedSnippet(Id),
     Project(Option<Id>),
     Status(Option<Status>),
 }
@@ -156,6 +158,7 @@ pub enum Confirm {
     Delete(Target),
     Restore(Revision),
     RecoverProject(Id),
+    RecoverSnippet(Id),
     Discard,
 }
 
@@ -197,6 +200,7 @@ impl Preview {
 }
 
 pub enum Modal {
+    LoadingDeletedSnippets,
     Editor(Box<Editor>),
     Prompt(PromptKind, Box<Field>),
     Picker(Box<Picker>),
@@ -226,6 +230,7 @@ impl Modal {
 
     pub fn key(&mut self, app: &mut App, key: KeyEvent) -> Result<bool> {
         match self {
+            Self::LoadingDeletedSnippets => Ok(key.code == K::Esc),
             Self::Editor(editor) => editor.key(app, key),
             Self::Picker(picker) => picker.key(app, key),
             Self::Preview(preview) => Ok(preview.key(app, key)),

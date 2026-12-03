@@ -98,6 +98,28 @@ impl App {
         );
     }
 
+    pub fn deleted_snippet_picker(&mut self) {
+        let choices = self.vault.cached_deleted_snippets().map(|rows| {
+            rows.map(|(id, title)| (format!("{title} (#{id})"), Value::DeletedSnippet(id)))
+                .collect::<Vec<_>>()
+        });
+        match choices {
+            None => {
+                self.modal = Some(Modal::LoadingDeletedSnippets);
+                self.request_history();
+            }
+            Some(rows) if rows.is_empty() => {
+                self.modal = None;
+                self.notice = "No deleted snippets to recover".into();
+            }
+            Some(rows) => self.open_picker(
+                "Deleted snippets · Enter to recover",
+                PickerKind::DeletedSnippets,
+                rows,
+            ),
+        }
+    }
+
     pub fn deleted_project_picker(&mut self) {
         let choices = self
             .vault
@@ -175,6 +197,12 @@ impl App {
         }
         match (kind, value) {
             (PickerKind::Context | PickerKind::Project, Value::Nav(nav)) => self.activate(nav),
+            (PickerKind::DeletedSnippets, Value::DeletedSnippet(id)) => {
+                self.modal = Some(Modal::Confirm(
+                    format!("Recover snippet #{id} as a new revision?"),
+                    Confirm::RecoverSnippet(id),
+                ));
+            }
             (PickerKind::DeletedProjects, Value::DeletedProject(id)) => {
                 let (_, path) = self
                     .vault
