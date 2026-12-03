@@ -217,7 +217,7 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     app.vault.update(|data| {
         data.add_snippet(snepit::model::Snippet {
             title: "Example".into(),
-            body: "\n  \none\n  two\nthree\x1b[31m\nfour".into(),
+            body: "\n  \none\n\n  three\x1b[31m\nfour".into(),
             ..Default::default()
         });
         Ok(())
@@ -244,7 +244,7 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
         assert!(cells.contains(label), "Rendered layout lacks {label}");
     }
     let pane = app.lists[1];
-    for (row, expected) in ["Example", "  one", "    two", "  three[31m", ""]
+    for (row, expected) in ["Example", "  one", "", "    three[31m", ""]
         .into_iter()
         .enumerate()
     {
