@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
     layout::{Constraint as C, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
+    text::Line,
     widgets::{Block, List, ListItem, Paragraph, Wrap},
 };
 use snepit::query::{Sort, fuzzy};
@@ -170,6 +170,26 @@ fn draw_left(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     );
 }
 
+const PREVIEW_LINES: u16 = 3;
+pub(super) const SNIPPET_ROW_HEIGHT: u16 = 1 + PREVIEW_LINES;
+
+fn snippet_row(item: &snepit::model::Snippet) -> ListItem<'static> {
+    let mut rows = vec![Line::styled(
+        line(&item.title),
+        Style::default().add_modifier(Modifier::BOLD),
+    )];
+    let body = item.body.lines().skip_while(|s| s.trim().is_empty());
+    rows.extend(
+        body.take(PREVIEW_LINES.into())
+            .map(|s| Line::from(format!("  {}", line(s)))),
+    );
+    if rows.len() == 1 {
+        rows.push(Line::from("  (empty content)"));
+    }
+    rows.resize_with(SNIPPET_ROW_HEIGHT.into(), Line::default);
+    ListItem::new(rows)
+}
+
 fn draw_middle(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     if app.snippets.is_empty() {
         let text = if app.data().snippets.is_empty() {
@@ -188,21 +208,7 @@ fn draw_middle(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let entries: Vec<_> = app
         .snippets
         .iter()
-        .map(|id| {
-            let item = &app.data().snippets[id];
-            let preview = item
-                .body
-                .lines()
-                .find(|s| !s.trim().is_empty())
-                .unwrap_or("(empty content)");
-            ListItem::new(vec![
-                Line::from(Span::styled(
-                    line(&item.title),
-                    Style::default().add_modifier(Modifier::BOLD),
-                )),
-                Line::from(format!("  {}", line(preview))),
-            ])
-        })
+        .map(|id| snippet_row(&app.data().snippets[id]))
         .collect();
     frame.render_stateful_widget(
         list(entries, " Snippets ", app.focus == Pane::Middle),

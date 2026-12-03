@@ -81,13 +81,15 @@ fn odd_height_snippets_list_does_not_hit_an_offscreen_item() -> Result<()> {
     let path = temp.path().join("vault.git");
     seed_snippets(&path, 10)?;
     let mut app = open(&path)?;
-    app.scratch_open = true; // leaves 11 rows for five complete items
+    app.scratch_open = true; // leaves 11 rows for two complete four-line items
     app.middle.select(Some(1));
     *app.middle.offset_mut() = 1;
     let buffer = screen(&mut app, 60)?;
     let panel = app.lists[1];
-    let blank = Position::new(panel.x + 1, panel.bottom() - 2);
-    let capacity = usize::from(panel.height - 2) / 2;
+    let capacity = (panel.height - 2) / 4;
+    let blank = Position::new(panel.x + 1, panel.y + 1 + 4 * capacity);
+    assert!(blank.y < panel.bottom() - 1);
+    let capacity = usize::from(capacity);
     let first = app.middle.offset();
     assert!(first + capacity < app.snippets.len());
     assert!((blank.x..panel.right() - 1).all(|x| buffer[(x, blank.y)].symbol() == " "));

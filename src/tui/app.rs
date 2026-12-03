@@ -241,10 +241,14 @@ impl App {
         let interior_height = self.lists[index].height.saturating_sub(2);
         let (state, count, height) = match self.focus {
             Pane::Left => (&mut self.left, self.navigation.len(), 1),
-            Pane::Middle => (&mut self.middle, self.snippets.len(), 2),
+            Pane::Middle => (
+                &mut self.middle,
+                self.snippets.len(),
+                super::view::SNIPPET_ROW_HEIGHT,
+            ),
             Pane::Right => (&mut self.right, self.shown.len(), 1),
         };
-        // Ratatui renders whole list items; an odd trailing row is not another snippet.
+        // Ratatui renders whole list items; leftover rows are not another snippet.
         let item = relative / height;
         if item >= interior_height / height {
             return;

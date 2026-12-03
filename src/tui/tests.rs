@@ -217,7 +217,7 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     app.vault.update(|data| {
         data.add_snippet(snepit::model::Snippet {
             title: "Example".into(),
-            body: "one\x1b[31m".into(),
+            body: "\n  \none\n  two\nthree\x1b[31m\nfour".into(),
             ..Default::default()
         });
         Ok(())
@@ -243,6 +243,16 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     ] {
         assert!(cells.contains(label), "Rendered layout lacks {label}");
     }
+    let pane = app.lists[1];
+    for (row, expected) in ["Example", "  one", "    two", "  three[31m", ""]
+        .into_iter()
+        .enumerate()
+    {
+        let rendered: String = (pane.x + 1..pane.right() - 1)
+            .map(|x| frame.buffer[(x, pane.y + 1 + row as u16)].symbol())
+            .collect();
+        assert_eq!(rendered.trim_end(), expected);
+    }
     key(&mut app, K::Enter);
     let frame = terminal.draw(|f| view::draw(f, &mut app))?;
     let cells: String = frame
@@ -251,7 +261,8 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(cells.contains("one[31m"));
+    assert!(cells.contains("three[31m"));
+    assert!(cells.contains("four"));
     assert!(!cells.contains('\x1b'));
     Ok(())
 }
