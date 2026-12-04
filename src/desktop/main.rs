@@ -91,5 +91,22 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default().with_inner_size([1110.0, 710.0]).with_min_inner_size([850.0, 500.0]),
         ..Default::default()
     };
-    eframe::run_native("Snepit", options, Box::new(|_| Ok(Box::new(Desktop::Locked(Gate::default())))))
+    #[cfg(windows)]
+    let options = {
+        let mut options = options;
+        if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+            setup.instance_descriptor.backends = wgpu::Backends::DX12;
+        }
+        options
+    };
+    let result = eframe::run_native("Snepit", options, Box::new(|_| Ok(Box::new(Desktop::Locked(Gate::default())))));
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};
+        let message: Vec<u16> = format!("Could not run Snepit:\n\n{error}\0").encode_utf16().collect();
+        // Explorer provides no console for a GUI executable. Show the actual
+        // initialization error even when no application window was created.
+        unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), w!("Snepit"), MB_ICONERROR | MB_OK); }
+    }
+    result
 }
