@@ -1,0 +1,95 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod editor;
+mod workspace;
+
+use anyhow::{Context, Result, ensure};
+use eframe::egui;
+use snepit::Vault;
+use std::{env, fs, path::PathBuf};
+use workspace::Workspace;
+use zeroize::Zeroizing;
+
+struct Gate {
+    path: String,
+    secret: Zeroizing<String>,
+    confirmation: Zeroizing<String>,
+    create: bool,
+    error: String,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        let path = env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            .filter(|p| p.is_absolute()).map(|p| p.join("Snepit").join("vault.git"));
+        Self { path: path.and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_default(),
+            secret: Zeroizing::new(String::new()), confirmation: Zeroizing::new(String::new()),
+            create: false, error: String::new() }
+    }
+}
+
+impl Gate {
+    fn unlock(&mut self) -> Result<Vault> {
+        let key = std::mem::replace(&mut self.secret, Zeroizing::new(String::new()));
+        let again = std::mem::replace(&mut self.confirmation, Zeroizing::new(String::new()));
+        let path = PathBuf::from(&self.path);
+        ensure!(path.is_absolute(), "Enter an absolute path to a private local vault folder.");
+        if self.create {
+            ensure!(*key == *again, "Passphrases did not match");
+            ensure!(!path.try_exists()?, "Destination already exists; choose Unlock instead");
+            fs::create_dir_all(path.parent().context("Choose a directory below your profile")?)?;
+            Vault::init(&path, key)
+        } else { Vault::open(&path, key) }
+    }
+
+    fn show(&mut self, ctx: &egui::Context) -> Option<Vault> {
+        let mut submit = false;
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Snepit");
+            ui.label("Offline snippet vault");
+            ui.separator();
+            ui.set_max_width(620.0);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.create, false, "Unlock existing");
+                ui.selectable_value(&mut self.create, true, "Create new vault");
+            });
+            ui.label("Vault directory");
+            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
+            ui.label("Passphrase");
+            let pass = ui.add(egui::TextEdit::singleline(&mut *self.secret).password(true));
+            if self.create {
+                ui.label("Confirm passphrase");
+                let confirm = ui.add(egui::TextEdit::singleline(&mut *self.confirmation).password(true));
+                submit |= confirm.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.weak("Use at least 12 characters. Lost passphrases cannot be recovered.");
+            } else { submit |= pass.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)); }
+            submit |= ui.button(if self.create { "Create and open" } else { "Unlock" }).clicked();
+            if !self.error.is_empty() { ui.label(&self.error); }
+        });
+        if submit {
+            match self.unlock() { Ok(v) => return Some(v), Err(e) => self.error = format!("{e:#}") }
+        }
+        None
+    }
+}
+
+enum Desktop { Locked(Gate), Open(Box<Workspace>) }
+
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        match self {
+            Self::Locked(gate) => if let Some(vault) = gate.show(ctx) {
+                *self = Self::Open(Box::new(Workspace::new(vault)));
+            },
+            Self::Open(app) => app.show(ctx),
+        }
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1110.0, 710.0]).with_min_inner_size([850.0, 500.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Snepit", options, Box::new(|_| Ok(Box::new(Desktop::Locked(Gate::default())))))
+}

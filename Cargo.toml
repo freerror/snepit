@@ -3,16 +3,24 @@ name = "snepit"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "snepit"
 
 [features]
 default = ["tui"]
+desktop = ["dep:eframe"]
 tui = ["dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar", "dep:time"]
 
 [[bin]]
 name = "snepit"
 required-features = ["tui"]
 
+[[bin]]
+name = "snepit-desktop"
+path = "src/desktop/main.rs"
+required-features = ["desktop"]
+
 [dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11"], optional = true }
 anyhow = "1"
 base64 = { version = "0.22", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
@@ -21,13 +29,20 @@ git2 = { version = "0.21", default-features = false, features = ["vendored-libgi
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"], optional = true }
 ratatui-textarea = { version = "0.9.5", default-features = false, optional = true }
 rpassword = { version = "7", optional = true }
-rusqlite = { version = "0.43", default-features = false, features = ["libsqlite3-sys", "bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.43", default-features = false, features = ["libsqlite3-sys", "bundled-sqlcipher"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = { version = "2", optional = true }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"], optional = true }
 zeroize = "1"
+
+# UCRT64 supplies libcrypto via pacman; retain vendored OpenSSL elsewhere.
+[target.'cfg(not(all(target_os = "windows", target_env = "gnu", target_arch = "x86_64")))'.dependencies]
+rusqlite = { version = "0.43", default-features = false, features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }

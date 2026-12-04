@@ -173,32 +173,7 @@ impl App {
     fn save_item(&mut self, draft: Draft) -> Result<()> {
         let mut selected = None;
         self.vault.update(|data| {
-            match draft {
-                Draft::Snippet(Some(id), item) => {
-                    let live = data
-                        .snippets
-                        .get_mut(&id)
-                        .context("Snippet was deleted; discard this draft")?;
-                    live.title = item.title;
-                    live.body = item.body;
-                    live.tags = item.tags;
-                    live.notes = item.notes;
-                    selected = Some(id);
-                }
-                Draft::Snippet(None, item) => selected = Some(data.add_snippet(item)),
-                Draft::Project(Some(id), item) => {
-                    let live = data
-                        .projects
-                        .get_mut(&id)
-                        .context("Project was deleted; discard this draft")?;
-                    live.title = item.title;
-                    live.notes = item.notes;
-                }
-                Draft::Project(None, item) => {
-                    data.add_project(item);
-                }
-            }
-            data.draft = None;
+            selected = data.apply_draft(draft)?;
             Ok(())
         })?;
         self.after_save("Saved to encrypted history");

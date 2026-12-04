@@ -77,9 +77,21 @@ impl Vault {
         };
         before_first_save()?;
         vault.save(Collection::default(), None)?;
-        platform::publish(staging, path)?;
-        vault.repo = Repository::open_bare(path)?;
-        Ok(vault)
+        #[cfg(windows)]
+        {
+            // Windows cannot move a directory containing an exclusively open file.
+            // Close all staging handles before publishing; reopen under the session lock.
+            let secret = vault.secret.clone();
+            drop(vault);
+            platform::publish(staging, path)?;
+            Self::open(path, secret).context("Vault created but could not be reopened")
+        }
+        #[cfg(not(windows))]
+        {
+            platform::publish(staging, path)?;
+            vault.repo = Repository::open_bare(path)?;
+            Ok(vault)
+        }
     }
 
     pub fn open(path: &Path, secret: Zeroizing<String>) -> Result<Self> {

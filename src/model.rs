@@ -115,6 +115,35 @@ impl Collection {
         id
     }
 
+    /// Apply an editor document without rolling back properties (status, parent,
+    /// archive state) that may have changed while the draft was parked.
+    pub fn apply_draft(&mut self, draft: Draft) -> Result<Option<Id>> {
+        use anyhow::Context as _;
+        let snippet = match draft {
+            Draft::Snippet(Some(id), item) => {
+                let live = self.snippets.get_mut(&id).context("Snippet was deleted; discard this draft")?;
+                live.title = item.title;
+                live.body = item.body;
+                live.tags = item.tags;
+                live.notes = item.notes;
+                Some(id)
+            }
+            Draft::Snippet(None, item) => Some(self.add_snippet(item)),
+            Draft::Project(Some(id), item) => {
+                let live = self.projects.get_mut(&id).context("Project was deleted; discard this draft")?;
+                live.title = item.title;
+                live.notes = item.notes;
+                None
+            }
+            Draft::Project(None, item) => {
+                self.add_project(item);
+                None
+            }
+        };
+        self.draft = None;
+        Ok(snippet)
+    }
+
     pub fn project_path(&self, id: Id) -> String {
         let mut parts = Vec::new();
         let mut cursor = Some(id);
