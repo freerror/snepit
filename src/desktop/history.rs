@@ -8,6 +8,7 @@ use eframe::egui::{self, Key, Modifiers};
 use similar::TextDiff;
 use snepit::{
     PreparedHistory, Revision, Vault, model::Id, query::fuzzy, revision_labels::version_label,
+    template::CopyMode,
 };
 use std::{
     sync::{
@@ -44,6 +45,7 @@ pub struct History {
     query: String,
     pub focused: bool,
     dialog: Option<Dialog>,
+    copy_error: Option<String>,
 }
 
 enum Dialog {
@@ -51,6 +53,7 @@ enum Dialog {
         title: String,
         body: String,
         language: &'static str,
+        copy: CopyMode,
     },
     Restore(Revision),
 }
@@ -200,6 +203,7 @@ impl History {
         }
         if let Some(action) = action {
             self.focused = true;
+            self.copy_error = None;
             self.dialog = Some(dialog(vault, id, &matches[self.cursor].1, action)?);
         }
         Ok(())
@@ -211,11 +215,14 @@ impl History {
         };
         let response = egui::Modal::new("revision dialog".into()).show(ctx, |ui| {
             match dialog {
-                Dialog::Content { title, body, language } => {
+                Dialog::Content { title, body, language, copy } => {
                     ui.set_width((ctx.screen_rect().width() * 0.75).min(900.0));
                     ui.heading(title);
                     egui::ScrollArea::both().max_height(ctx.screen_rect().height() * 0.65).show(ui, |ui| { ui.label(code::layout(ui, body, language)); });
-                    if ui.button("Copy (y)").clicked() || pressed(ctx, Modifiers::NONE, Key::Y) { ctx.copy_text(body.clone()); }
+                    if ui.button("Copy (y)").clicked() || pressed(ctx, Modifiers::NONE, Key::Y) {
+                        self.copy_error = copy.render(vault.collection(), body).map(|text| ctx.copy_text(text)).err().map(|e| e.to_string());
+                    }
+                    if let Some(error) = &self.copy_error { ui.label(error); }
                     (ui.button("Close (Esc)").clicked(), false)
                 }
                 Dialog::Restore(rev) => {
@@ -302,7 +309,8 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
     if matches!(action, Action::Preview) {
         return Ok(Dialog::Content {
             title: format!("{} · {}", old.title, version_label(revision)),
-            language: code::language(&old.title, old.tags.iter().map(String::as_str)),
+            language: code::snippet_language(&old),
+            copy: CopyMode::for_snippet(id, &old),
             body: old.body,
         });
     }
@@ -322,6 +330,7 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
     Ok(Dialog::Content {
         title: "Compare content".into(),
         language: code::PLAIN,
+        copy: CopyMode::Literal,
         body,
     })
 }

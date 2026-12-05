@@ -1,7 +1,7 @@
 use super::{editor::{Action, Editor}, history::History, rows};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key};
-use snepit::{Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
+use snepit::{template::CopyMode, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
 
 pub struct Workspace {
     vault: Vault,
@@ -141,7 +141,7 @@ impl Workspace {
                 for id in ids {
                     let item = &self.vault.collection().snippets[&id];
                     let preview: String = item.body.lines().next().unwrap_or("").chars().take(90).collect();
-                    let language = super::code::language(&item.title, item.tags.iter().map(String::as_str));
+                    let language = super::code::snippet_language(item);
                     let preview = super::code::layout(ui, &preview, language);
                     let row = rows::row(ui, self.selected == Some(id), &item.title, Some(preview));
                     if row.clicked() {
@@ -177,8 +177,15 @@ impl Workspace {
             if key(Key::J) || key(Key::ArrowDown) { self.selected = ids.get(index + 1).copied().or(Some(id)); self.sidebar_project = false; }
             if key(Key::K) || key(Key::ArrowUp) { self.selected = Some(ids[index.saturating_sub(1)]); self.sidebar_project = false; }
             if key(Key::E) || key(Key::Enter) { self.edit(Draft::Snippet(Some(id), self.vault.collection().snippets[&id].clone())); }
-            if key(Key::Y) { ctx.copy_text(self.vault.collection().snippets[&id].body.clone()); }
+            if key(Key::Y) && let Err(e) = self.copy_snippet(ctx, id) { self.message = e.to_string(); }
         }
+    }
+
+    fn copy_snippet(&self, ctx: &egui::Context, id: Id) -> Result<()> {
+        let data = self.vault.collection();
+        let item = &data.snippets[&id];
+        ctx.copy_text(CopyMode::for_snippet(id, item).render(data, &item.body)?);
+        Ok(())
     }
 
     fn properties_panel(&mut self, ui: &mut egui::Ui) {
@@ -197,10 +204,11 @@ impl Workspace {
         let c = self.vault.collection();
         let item = &c.snippets[&id];
         ui.strong(&item.title);
+        ui.label(format!("Snippet ID: {id}"));
         ui.label(item.project.map(|p| c.project_path(p)).unwrap_or_else(|| "Unfiled".into()));
         ui.label(format!("{} · {}", item.status.label(), item.tags.iter().cloned().collect::<Vec<_>>().join(", ")));
         if !item.notes.is_empty() { ui.label(&item.notes); }
-        if ui.button("Copy content (y)").clicked() { ui.ctx().copy_text(item.body.clone()); }
+        if ui.button("Copy content (y)").clicked() { self.copy_snippet(ui.ctx(), id)?; }
         if ui.button("Edit (e)").clicked() { self.edit(Draft::Snippet(Some(id), item.clone())); }
         let archived = self.vault.collection().snippets[&id].archived;
         if ui.button(if archived { "Restore from archive" } else { "Archive" }).clicked() {

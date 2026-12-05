@@ -13,7 +13,21 @@ struct Screen {
 }
 
 impl Screen {
-    fn frame(&mut self, key: Option<(Modifiers, Key)>) {
+    fn assert_preview_copy(&mut self, source: &str) {
+        assert!(
+            matches!(&self.history.dialog, Some(Dialog::Content {body, language, ..}) if body == source && *language == "TOML")
+        );
+        let output = self.frame(Some((Modifiers::NONE, Key::Y)));
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "old expanded\n"))
+        );
+    }
+
+    fn frame(&mut self, key: Option<(Modifiers, Key)>) -> egui::FullOutput {
         let mut input = egui::RawInput::default();
         if let Some((modifiers, key)) = key {
             input.modifiers = modifiers;
@@ -25,12 +39,12 @@ impl Screen {
                 repeat: false,
             });
         }
-        let _ = self.ctx.run(input, |ctx| {
+        self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 self.history.panel(ui, &self.vault, self.id).unwrap()
             });
             self.history.show_dialog(ctx, &mut self.vault).unwrap();
-        });
+        })
     }
 }
 
@@ -43,19 +57,24 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     let mut vault = Vault::init(&path, key())?;
     let (mut id, mut other) = (0, 0);
     vault.update(|c| {
-        id = c.add_snippet(Snippet {
-            title: "First.sh".into(),
-            body: "old\n".into(),
-            ..Default::default()
-        });
         other = c.add_snippet(Snippet {
             title: "Other".into(),
+            body: "expanded".into(),
+            ..Default::default()
+        });
+        id = c.add_snippet(Snippet {
+            title: "First.sh".into(),
+            language: Some("TOML".into()),
+            body: format!("old {{% include \"{other}\" %}}\n"),
+            expand_on_copy: true,
             ..Default::default()
         });
         Ok(())
     })?;
     vault.update(|c| {
         let item = c.snippets.get_mut(&id).unwrap();
+        item.expand_on_copy = false;
+        item.language = None;
         item.title = "Current title".into();
         item.body = "new\n".into();
         Ok(())
@@ -86,14 +105,12 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     assert_eq!(screen.history.cursor, 1);
     assert!(!screen.history.modal_open());
     screen.frame(Some((Modifiers::NONE, Key::V)));
-    assert!(
-        matches!(&screen.history.dialog, Some(Dialog::Content {body, language, ..}) if body == "old\n" && *language == code::language("old.sh", std::iter::empty()))
-    );
-    screen.frame(None);
+    let source = format!("old {{% include \"{other}\" %}}\n");
+    screen.assert_preview_copy(&source);
     screen.frame(Some((Modifiers::NONE, Key::Escape)));
     screen.frame(Some((Modifiers::NONE, Key::X)));
     assert!(
-        matches!(&screen.history.dialog, Some(Dialog::Content {body, ..}) if body.contains("-old\n+new"))
+        matches!(&screen.history.dialog, Some(Dialog::Content {body, ..}) if body.contains(&format!("-{source}+new")))
     );
     screen.frame(None);
     screen.frame(Some((Modifiers::NONE, Key::Escape)));
@@ -107,7 +124,7 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     let restored = &screen.vault.collection().snippets[&id];
     assert_eq!(
         (&*restored.title, &*restored.body),
-        ("Current title", "old\n")
+        ("Current title", source.as_str())
     );
     assert_eq!(screen.history.entries.len(), 3);
     screen.id = other;

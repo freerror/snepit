@@ -6,7 +6,7 @@ use crate::tui::{
 };
 use anyhow::{Context, Result, ensure};
 use similar::TextDiff;
-use snepit::model::Id;
+use snepit::{model::Id, template::CopyMode};
 
 impl App {
     pub fn target(&self) -> Result<Target> {
@@ -153,7 +153,7 @@ impl App {
 
     pub fn copy_visible(&mut self) -> Result<()> {
         match &self.modal {
-            Some(Modal::Preview(preview)) => self.copy_text(preview.body.clone()),
+            Some(Modal::Preview(preview)) => self.copy_text(preview.copy_body(self)?),
             None => return self.copy_snippet(),
             _ => {}
         }
@@ -161,9 +161,10 @@ impl App {
     }
 
     pub fn copy_snippet(&mut self) -> Result<()> {
-        let item = self.snippet().context("No snippet selected")?.clone();
-        let body = item.body.clone();
-        self.copied = Some(item);
+        let id = self.selected_snippet()?;
+        let item = &self.data().snippets[&id];
+        let body = CopyMode::for_snippet(id, item).render(self.data(), &item.body)?;
+        self.copied = Some(item.clone());
         self.copy_text(body);
         Ok(())
     }
@@ -226,7 +227,11 @@ impl App {
             Target::Project(id) => self.preview_project(id),
             Target::Snippet(id) => {
                 let item = &self.data().snippets[&id];
-                self.modal = Some(Modal::preview(&item.title, item.body.clone()));
+                self.modal = Some(Modal::preview_with_copy(
+                    &item.title,
+                    item.body.clone(),
+                    CopyMode::for_snippet(id, item),
+                ));
             }
         }
         Ok(())
@@ -264,9 +269,11 @@ impl App {
     fn preview_revision(&mut self) -> Result<()> {
         let revision = self.revision().context("No version selected")?;
         let old = self.vault.version(revision)?;
-        self.modal = Some(Modal::preview(
+        let copy = CopyMode::for_snippet(self.selected_snippet()?, &old);
+        self.modal = Some(Modal::preview_with_copy(
             &format!("{} · {}", old.title, version_label(revision)),
             old.body,
+            copy,
         ));
         Ok(())
     }

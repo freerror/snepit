@@ -129,6 +129,13 @@ fn draw_editor(frame: &mut Frame<'_>, editor: &mut Editor, area: Rect) {
     } else {
         " NORMAL · i insert · Ctrl+s save · Ctrl+x discard · Esc back "
     };
+    let title = match editor.expand_on_copy {
+        Some(enabled) => format!(
+            " [{}] Template (Ctrl+t) ·{title}",
+            if enabled { 'x' } else { ' ' }
+        ),
+        None => title.to_owned(),
+    };
     frame.render_widget(
         Line::styled(title, Style::default().fg(Color::Cyan)),
         header,

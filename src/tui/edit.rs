@@ -172,6 +172,7 @@ pub struct Editor {
     pub fields: Vec<Field>,
     pub index: usize,
     pub insert: bool,
+    pub expand_on_copy: Option<bool>, // Only snippet documents have this control.
     pending_g: bool,
     discard_armed: bool,
 }
@@ -180,8 +181,13 @@ impl Editor {
     pub fn new(document: Document, notes: bool, insert: bool) -> Self {
         let fields = fields(&document);
         let index = if notes { fields.len() - 1 } else { 0 };
+        let expand_on_copy = match &document {
+            Document::Item(Draft::Snippet(_, s)) => Some(s.expand_on_copy),
+            _ => None,
+        };
         Self {
             document,
+            expand_on_copy,
             fields,
             index,
             insert,
@@ -195,6 +201,14 @@ impl Editor {
             return Ok(key.kind == KeyEventKind::Press && self.discard(app));
         }
         self.discard_armed = false;
+        if ctrl(key, 't')
+            && let Some(enabled) = &mut self.expand_on_copy
+        {
+            if key.kind == KeyEventKind::Press {
+                *enabled = !*enabled;
+            }
+            return Ok(false);
+        }
         if ctrl(key, 's') {
             let close = !matches!(self.document, Document::Scratch(_));
             app.save_document(self.updated())?;
@@ -306,6 +320,7 @@ impl Editor {
         let tags = |i| value(i).map(|text| parse_tags(&text));
         match &mut result {
             Document::Item(Draft::Snippet(_, snippet)) => {
+                replace(&mut snippet.expand_on_copy, self.expand_on_copy);
                 replace(&mut snippet.title, trimmed(0));
                 replace(&mut snippet.tags, tags(1));
                 replace(&mut snippet.body, value(2));

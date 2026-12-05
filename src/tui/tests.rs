@@ -51,6 +51,40 @@ fn open(path: &Path) -> Result<App> {
 }
 
 #[test]
+fn template_copy_expands_but_internal_duplicate_keeps_source() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    #[cfg(windows)]
+    {
+        #[path = "../../tests/support/windows_acl.rs"]
+        mod windows_acl;
+        windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
+    }
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_snippet(&mut app, "Leaf", "copied text");
+    let id = app.selected_snippet()?;
+    let source = format!("{{% include \"{id}\" %}}");
+    press(&mut app, "aWrapper");
+    key(&mut app, K::Tab);
+    app.key(KeyEvent::new(K::Char('t'), M::CONTROL));
+    key(&mut app, K::Tab);
+    app.paste(&source);
+    save(&mut app);
+    press(&mut app, "y");
+    assert_eq!(app.clipboard.take().as_deref(), Some("copied text"));
+    press(&mut app, "vy");
+    assert_eq!(app.clipboard.take().as_deref(), Some("copied text"));
+    app.copy_visible()?;
+    assert_eq!(app.clipboard.take().as_deref(), Some("copied text"));
+    key(&mut app, K::Esc);
+    press(&mut app, "P");
+    let duplicate = app.snippet().unwrap();
+    assert_eq!(duplicate.body, source);
+    assert!(duplicate.expand_on_copy);
+    assert!(duplicate.tags.is_empty());
+    Ok(())
+}
+
+#[test]
 fn new_items_accept_typing_and_existing_items_open_in_normal() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);

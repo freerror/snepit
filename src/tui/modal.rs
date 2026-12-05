@@ -12,6 +12,7 @@ use snepit::{
     Revision, SnippetRecovery,
     model::{Id, Status},
     query::fuzzy,
+    template::CopyMode,
 };
 
 #[derive(Clone, Copy)]
@@ -165,6 +166,7 @@ pub enum Confirm {
 pub struct Preview {
     pub title: String,
     pub body: String,
+    copy: CopyMode,
     pub row: u16,
     pub col: u16,
     pub visible_rows: u16,
@@ -183,19 +185,23 @@ impl Preview {
             .min(u16::MAX as usize) as u16;
     }
 
-    fn key(&mut self, app: &mut App, key: KeyEvent) -> bool {
+    pub fn copy_body(&self, app: &App) -> Result<String> {
+        self.copy.render(app.data(), &self.body)
+    }
+
+    fn key(&mut self, app: &mut App, key: KeyEvent) -> Result<bool> {
         if let Some(step) = motion(&mut self.pending_g, key) {
             self.move_by(step);
         }
         match key.code {
-            K::Esc | K::Char('q') => return true,
+            K::Esc | K::Char('q') => return Ok(true),
             K::Char('h') | K::Left => self.col = self.col.saturating_sub(8),
             K::Char('l') | K::Right => self.col = self.col.saturating_add(8),
             K::Char('0') => self.col = 0,
-            K::Char('y') => app.copy_text(self.body.clone()),
+            K::Char('y') => app.copy_text(self.copy_body(app)?),
             _ => {}
         }
-        false
+        Ok(false)
     }
 }
 
@@ -214,7 +220,12 @@ impl Modal {
     }
 
     pub fn preview(title: &str, body: String) -> Self {
+        Self::preview_with_copy(title, body, CopyMode::Literal)
+    }
+
+    pub fn preview_with_copy(title: &str, body: String, copy: CopyMode) -> Self {
         Self::Preview(Preview {
+            copy,
             title: line(title),
             body,
             row: 0,
@@ -233,7 +244,7 @@ impl Modal {
             Self::LoadingDeletedSnippets => Ok(key.code == K::Esc),
             Self::Editor(editor) => editor.key(app, key),
             Self::Picker(picker) => picker.key(app, key),
-            Self::Preview(preview) => Ok(preview.key(app, key)),
+            Self::Preview(preview) => preview.key(app, key),
             Self::Prompt(kind, field) => match key.code {
                 K::Esc => Ok(true),
                 K::Enter => {

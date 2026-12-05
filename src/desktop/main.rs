@@ -107,6 +107,22 @@ impl eframe::App for Desktop {
     }
 }
 
+fn install_fonts(ctx: &egui::Context) {
+    use egui::FontFamily::{Monospace, Proportional};
+
+    let mut fonts = egui::FontDefinitions::default();
+    let mono = include_bytes!("../../assets/fonts/IosevkaTermSlab/IosevkaTermSlabNerdFontMono-Medium.ttf");
+    let propo = include_bytes!("../../assets/fonts/IosevkaTermSlab/IosevkaTermSlabNerdFontPropo-Medium.ttf");
+    for (family, name, bytes) in [
+        (Monospace, "Iosevka Term Slab Mono Medium", mono.as_slice()),
+        (Proportional, "Iosevka Term Slab Propo Medium", propo.as_slice()),
+    ] {
+        fonts.font_data.insert(name.into(), egui::FontData::from_static(bytes).into());
+        fonts.families.entry(family).or_default().insert(0, name.into());
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1110.0, 710.0]).with_min_inner_size([850.0, 500.0]),
@@ -120,7 +136,10 @@ fn main() -> eframe::Result<()> {
         }
         options
     };
-    let result = eframe::run_native("Snepit", options, Box::new(|_| Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu: menu::Menu::default() }))));
+    let result = eframe::run_native("Snepit", options, Box::new(|cc| {
+        install_fonts(&cc.egui_ctx);
+        Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu: menu::Menu::default() }))
+    }));
     #[cfg(windows)]
     if let Err(error) = &result {
         use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};

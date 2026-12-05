@@ -28,6 +28,7 @@ for ((i=0; i<${#queue[@]}; i++)); do
         fi
     done <<< "$imports"
 done
-bsdtar -cf "$stage/package.zip" --format zip -C "$stage" "${queue[@]}"
+bsdtar -cf "$stage/package.zip" --format zip -C "$stage" "${queue[@]}" \
+    -C "$PWD" assets/fonts/IosevkaTermSlab/{LICENSE,README}.md
 mv -f "$stage/package.zip" target/snepit-windows-x64.zip
 printf 'Packaged target/snepit-windows-x64.zip\n'

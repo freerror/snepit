@@ -10,6 +10,7 @@ pub struct Menu {
 #[derive(Clone, Copy)]
 enum Help {
     Shortcuts,
+    Templates,
     About,
 }
 
@@ -26,6 +27,13 @@ impl Menu {
             let response = egui::Modal::new("help dialog".into()).show(ctx, |ui| {
                 match help {
                     Help::Shortcuts => shortcuts(ui),
+                    Help::Templates => {
+                        ui.heading("Snippet templates");
+                        ui.label("Find the snippet ID in Properties. In the snippet that will include it, check “Template” and use the ID like this:");
+                        ui.monospace("Before {% include \"42\" %} after");
+                        ui.label("Copy content (y) expands includes, including nested templates. The editor and previews show the saved source. Copying a revision uses that version’s source with today’s referenced snippets.");
+                        ui.label("Only text and numeric includes are supported. With the checkbox off, the snippet is copied literally. A missing ID or a circular reference leaves the clipboard unchanged.");
+                    }
                     Help::About => {
                         ui.heading("About Snepit");
                         ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
@@ -91,6 +99,7 @@ impl Menu {
         ui.menu_button("Help", |ui| {
             for (page, label) in [
                 (Help::Shortcuts, "Shortcuts"),
+                (Help::Templates, "Snippet templates"),
                 (Help::About, "About Snepit"),
             ] {
                 if ui.button(label).clicked() {

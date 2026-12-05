@@ -1,3 +1,4 @@
+use super::code;
 use eframe::egui::{self, Key};
 use snepit::model::{Draft, parse_tags};
 
@@ -32,8 +33,7 @@ impl Field {
     }
 
     fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
-        ui.label(format!("Content · {language}"))
-            .on_hover_text("Highlighting uses a language tag (such as bash, python, or rust), then the title’s file extension.");
+        ui.label(format!("Content · {}", code::language_label(language)));
         if self.editable {
             super::code::editor(ui, &mut self.text, language);
         } else {
@@ -58,20 +58,23 @@ pub struct Editor {
     body: Field,
     notes: Field,
     tags: Field,
+    language: Option<String>,
+    expand_on_copy: bool,
     focus_title: bool,
     rejected: bool,
 }
 
 impl Editor {
     pub fn new(draft: Draft) -> Self {
-        let (title, notes, body, tags) = match &draft {
-            Draft::Snippet(_, s) => (&s.title, &s.notes, s.body.as_str(), s.tags.iter().cloned().collect::<Vec<_>>().join(", ")),
-            Draft::Project(_, p) => (&p.title, &p.notes, "", String::new()),
+        let (title, notes, body, tags, language) = match &draft {
+            Draft::Snippet(_, s) => (&s.title, &s.notes, s.body.as_str(), s.tags.iter().cloned().collect::<Vec<_>>().join(", "), s.language.clone()),
+            Draft::Project(_, p) => (&p.title, &p.notes, "", String::new(), None),
         };
         Self {
             title: Field::new(title, false), notes: Field::new(notes, true),
             body: Field::new(body, true), tags: Field::new(&tags, false),
-            original: draft, focus_title: true, rejected: false,
+            expand_on_copy: matches!(&draft, Draft::Snippet(_, s) if s.expand_on_copy),
+            original: draft, language, focus_title: true, rejected: false,
         }
     }
 
@@ -81,6 +84,8 @@ impl Editor {
             Draft::Snippet(_, s) => {
                 self.title.apply(&mut s.title);
                 self.body.apply(&mut s.body);
+                s.expand_on_copy = self.expand_on_copy;
+                s.language.clone_from(&self.language);
                 self.notes.apply(&mut s.notes);
                 if self.tags.editable && self.tags.text != s.tags.iter().cloned().collect::<Vec<_>>().join(", ") {
                     s.tags = parse_tags(&self.tags.text);
@@ -93,13 +98,31 @@ impl Editor {
 
     pub fn changed(&self) -> bool { self.updated() != self.original }
 
+    fn snippet_options(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.expand_on_copy, "Template")
+            .on_hover_text("Expand {% include \"ID\" %} when copying this snippet. The saved content stays unchanged.");
+        let label = ui.label("Language");
+        egui::ComboBox::from_id_salt("snippet-language")
+            .selected_text(self.language.as_deref().map_or("Auto", code::language_label))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.language, None, "Auto")
+                    .on_hover_text("Detect the language from tags or the title’s file extension.");
+                for &name in code::LANGUAGES.iter() {
+                    if ui.selectable_label(self.language.as_deref() == Some(name), code::language_label(name)).clicked() {
+                        self.language = Some(name.to_owned());
+                    }
+                }
+            }).response.labelled_by(label.id);
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Action> {
         let mut action = None;
         let focus = ctx.memory(|m| m.focused());
         let multiline = ["Content", "Notes"].iter().any(|id| Some(egui::Id::new(*id)) == focus);
+        let popup_open = ctx.memory(|m| m.any_popup_open());
         ctx.input_mut(|i| {
             if i.consume_key(egui::Modifiers::CTRL, Key::S) { action = Some(Action::Save); }
-            if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+            if !popup_open && i.consume_key(egui::Modifiers::NONE, Key::Escape) {
                 action = Some(Action::Park);
             }
             i.events.retain_mut(|e| {
@@ -123,7 +146,8 @@ impl Editor {
                 self.title.show(ui, "Title", self.focus_title);
                 self.focus_title = false;
                 if matches!(self.original, Draft::Snippet(..)) {
-                    let language = super::code::language(&self.title.text, self.tags.text.split(','));
+                    ui.horizontal(|ui| self.snippet_options(ui));
+                    let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
                     self.body.show_content(ui, language);
                     self.tags.show(ui, "Tags (comma-separated)", false);
                 }
@@ -137,6 +161,31 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snippet_options_survive_parking_and_saving_without_overwriting_language_tags() {
+        use snepit::{model::{Collection, Snippet}, template::CopyMode};
+        let mut data = Collection::default();
+        let id = data.add_snippet(Snippet { tags: parse_tags("work, rust"), ..Default::default() });
+        let mut form = Editor::new(Draft::Snippet(Some(id), data.snippets[&id].clone()));
+        assert!(!form.changed());
+        form.expand_on_copy = true;
+        form.language = Some(code::PLAIN.into());
+        let mut resumed = Editor::new(form.updated());
+        data.apply_draft(resumed.updated()).unwrap();
+        let item = &data.snippets[&id];
+        assert!(matches!(CopyMode::for_snippet(id, item), CopyMode::Template(_)));
+        assert_eq!(code::snippet_language(item), code::PLAIN);
+        assert_eq!(item.tags, parse_tags("rust, work"));
+        resumed.tags.text = "rust, template, work".into();
+        resumed.expand_on_copy = false;
+        resumed.language = None;
+        data.apply_draft(resumed.updated()).unwrap();
+        let item = &data.snippets[&id];
+        assert_eq!(item.tags, parse_tags("rust, template, work"));
+        assert!(matches!(CopyMode::for_snippet(id, item), CopyMode::Literal));
+        assert_eq!(code::snippet_language(item), "Rust");
+    }
+
     #[test]
     fn capture_form_accepts_a_title_but_rejects_multiline_title_paste() {
         let ctx = egui::Context::default();

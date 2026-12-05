@@ -194,6 +194,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "askama_parser"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c5ae75772275d268b03ab8bdccdd12117b6169ee23256942b34e46c9f476583"
+dependencies = [
+ "rustc-hash 2.1.3",
+ "unicode-ident",
+ "winnow",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2958,6 +2969,7 @@ name = "snepit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "askama_parser",
  "base64",
  "clap",
  "crossterm",

@@ -225,14 +225,16 @@ fn draw_middle(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_right(frame: &mut Frame<'_>, app: &mut App, areas: [Rect; 2]) {
     let focused = app.focus == Pane::Right;
     let properties = app
-        .snippet()
-        .map(|item| {
+        .snippet_id()
+        .map(|id| {
+            let item = &app.data().snippets[&id];
             let project = item
                 .project
                 .map(|id| app.data().project_path(id))
                 .unwrap_or_else(|| "Unfiled".into());
             [
                 line(&item.title),
+                format!("Snippet ID: {id}"),
                 format!("Project: {}", line(&project)),
                 format!(
                     "Status: {}{}",

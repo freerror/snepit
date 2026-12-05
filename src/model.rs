@@ -36,6 +36,12 @@ pub struct Project {
 pub struct Snippet {
     pub title: String,
     pub body: String,
+    /// Expand snippet includes on copy. Older snapshots without a setting stay literal.
+    #[serde(default)]
+    pub expand_on_copy: bool,
+    /// Explicit highlighting syntax; None detects from tags and title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     pub notes: String,
     pub tags: BTreeSet<String>,
     pub project: Option<Id>,
@@ -124,6 +130,8 @@ impl Collection {
                 let live = self.snippets.get_mut(&id).context("Snippet was deleted; discard this draft")?;
                 live.title = item.title;
                 live.body = item.body;
+                live.expand_on_copy = item.expand_on_copy;
+                live.language = item.language;
                 live.tags = item.tags;
                 live.notes = item.notes;
                 Some(id)

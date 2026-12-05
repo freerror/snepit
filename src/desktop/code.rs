@@ -7,6 +7,49 @@ use syntect::parsing::SyntaxSet;
 pub const PLAIN: &str = "Plain Text";
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 
+pub static LANGUAGES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    let mut names: Vec<_> = SYNTAXES
+        .syntaxes()
+        .iter()
+        .filter(|s| !s.hidden)
+        .map(|s| s.name.as_str())
+        .chain([PLAIN, "TOML"])
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+});
+
+pub fn language_label(name: &str) -> &str {
+    if name == "Bourne Again Shell (bash)" {
+        "Bash"
+    } else {
+        name
+    }
+}
+
+pub fn effective_language<'a>(
+    choice: Option<&str>,
+    title: &'a str,
+    tags: impl Iterator<Item = &'a str>,
+) -> &'static str {
+    match choice {
+        None => language(title, tags),
+        Some("TOML") => "TOML",
+        Some(name) => SYNTAXES
+            .find_syntax_by_name(name)
+            .map_or(PLAIN, |s| s.name.as_str()),
+    }
+}
+
+pub fn snippet_language(item: &snepit::model::Snippet) -> &'static str {
+    effective_language(
+        item.language.as_deref(),
+        &item.title,
+        item.tags.iter().map(String::as_str),
+    )
+}
+
 /// Prefer the first recognized tag to the title extension. Don't guess from the body.
 pub fn language<'a>(title: &'a str, tags: impl Iterator<Item = &'a str>) -> &'static str {
     tags.chain(title.rsplit_once('.').map(|(_, ext)| ext))
