@@ -1,4 +1,4 @@
-use super::{code, rows};
+use super::{code, menu::command, rows};
 
 #[cfg(all(test, windows))]
 #[path = "history_tests.rs"]
@@ -189,17 +189,29 @@ impl History {
             self.pending_g = false;
         }
         self.cursor = self.cursor.min(matches.len() - 1);
-        let action = actions(ui, keys);
+        let mut action = None;
+        let mut menu_open = false;
         for (index, (label, _)) in matches.iter().enumerate() {
             let response = rows::row(ui, index == self.cursor, label, None);
             if index == self.cursor && old != self.cursor {
                 response.scroll_to_me(None);
             }
-            if response.clicked() {
+            if response.clicked() || response.secondary_clicked() {
                 response.surrender_focus();
                 self.cursor = index;
                 self.focused = true;
             }
+            menu_open |= response
+                .context_menu(|ui| {
+                    if let Some(chosen) = revision_menu(ui) {
+                        self.cursor = index;
+                        action = Some(chosen);
+                    }
+                })
+                .is_some();
+        }
+        if keys && !menu_open && action.is_none() {
+            action = revision_key(ui.ctx());
         }
         if let Some(action) = action {
             self.focused = true;
@@ -278,27 +290,43 @@ fn navigate(ctx: &egui::Context, cursor: usize, last: usize, pending_g: &mut boo
     }
 }
 
-fn actions(ui: &mut egui::Ui, keys: bool) -> Option<Action> {
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Preview (Enter/v)").clicked()
-            || keys
-                && (pressed(ui.ctx(), Modifiers::NONE, Key::Enter)
-                    || pressed(ui.ctx(), Modifiers::NONE, Key::V))
-        {
-            Some(Action::Preview)
-        } else if ui.button("Compare (x)").clicked()
-            || keys && pressed(ui.ctx(), Modifiers::NONE, Key::X)
-        {
-            Some(Action::Compare)
-        } else if ui.button("Restore (R)").clicked()
-            || keys && pressed(ui.ctx(), Modifiers::SHIFT, Key::R)
-        {
-            Some(Action::Restore)
-        } else {
-            None
+const REVISION_ACTIONS: [(Action, &str, Modifiers, Key); 3] = [
+    (
+        Action::Preview,
+        "Preview [Enter/v]",
+        Modifiers::NONE,
+        Key::V,
+    ),
+    (Action::Compare, "Compare [x]", Modifiers::NONE, Key::X),
+    (
+        Action::Restore,
+        "Restore [Shift+R]",
+        Modifiers::SHIFT,
+        Key::R,
+    ),
+];
+
+fn revision_menu(ui: &mut egui::Ui) -> Option<Action> {
+    let mut action = None;
+    for (kind, label, mods, key) in REVISION_ACTIONS {
+        if command(ui, label, mods, key) {
+            action = Some(kind);
         }
-    })
-    .inner
+    }
+    if pressed(ui.ctx(), Modifiers::NONE, Key::Enter) {
+        ui.close_menu();
+        action = Some(Action::Preview);
+    }
+    action
+}
+
+fn revision_key(ctx: &egui::Context) -> Option<Action> {
+    if pressed(ctx, Modifiers::NONE, Key::Enter) {
+        return Some(Action::Preview);
+    }
+    REVISION_ACTIONS
+        .into_iter()
+        .find_map(|(kind, _, mods, key)| pressed(ctx, mods, key).then_some(kind))
 }
 
 fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<Dialog> {

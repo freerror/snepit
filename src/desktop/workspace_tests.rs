@@ -125,6 +125,52 @@ fn row_copy_uses_the_clicked_snippet_and_leaves_selection_alone() -> Result<()> 
 }
 
 #[test]
+fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
+    use PointerButton::{Primary, Secondary};
+    let (_temp, mut vault) = vault_fixture()?;
+    let mut target = 0;
+    vault.update(|c| {
+        c.add_snippet(Snippet {
+            title: "First".into(),
+            ..Default::default()
+        });
+        target = c.add_snippet(Snippet {
+            title: "Second".into(),
+            body: "earlier".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    vault.update(|c| {
+        c.snippets.get_mut(&target).unwrap().body = "current".into();
+        Ok(())
+    })?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    click(&ctx, &mut app, "Second", Secondary);
+    let out = click_nth(&ctx, &mut app, "Copy content [y]", 0, Primary);
+    assert!(
+        out.platform_output
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(s) if s == "current"))
+    );
+    assert_ne!(app.selected, Some(target));
+    click(&ctx, &mut app, "Second", Secondary);
+    click(&ctx, &mut app, "Archive [r]", Primary);
+    assert!(app.vault.collection().snippets[&target].archived);
+    app.filter.archived = true;
+    let rev = app.vault.history(target)?.pop().unwrap();
+    let label = snepit::revision_labels::version_label(&rev);
+    click(&ctx, &mut app, &label, Secondary);
+    click(&ctx, &mut app, "Restore [Shift+R]", Primary);
+    assert_eq!(app.vault.collection().snippets[&target].body, "current");
+    click(&ctx, &mut app, "Restore (y)", Primary);
+    assert_eq!(app.vault.collection().snippets[&target].body, "earlier");
+    Ok(())
+}
+
+#[test]
 fn project_menus_target_the_clicked_row_without_changing_the_filter() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
@@ -144,9 +190,9 @@ fn project_menus_target_the_clicked_row_without_changing_the_filter() -> Result<
     let ctx = Context::default();
     click(&ctx, &mut app, "One", Primary);
     for (row, action, target, parent) in [
-        ("Two", "Edit project", Some(second), None),
-        ("Two", "New child project", None, Some(second)),
-        ("All projects", "New project", None, None),
+        ("Two", "Edit project [e]", Some(second), None),
+        ("Two", "New child project [a]", None, Some(second)),
+        ("All projects", "New project [Alt+P]", None, None),
     ] {
         click(&ctx, &mut app, row, Secondary);
         click(&ctx, &mut app, action, Primary);

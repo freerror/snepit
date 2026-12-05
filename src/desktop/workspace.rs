@@ -1,6 +1,6 @@
-use super::{editor::{Action, Editor}, history::History, rows};
+use super::{editor::{Action, Editor}, history::History, menu::command, rows};
 use anyhow::{Result, ensure};
-use eframe::egui::{self, Key};
+use eframe::egui::{self, Key, Modifiers};
 use snepit::{template::CopyMode, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
@@ -79,15 +79,10 @@ impl Workspace {
         if row.clicked() { self.sidebar_project = id.is_some(); }
         row.context_menu(|ui| {
             let active = self.vault.collection().check_active_destination(id).is_ok();
-            let label = if id.is_some() { "New child project" } else { "New project" };
-            if ui.add_enabled(active, egui::Button::new(label))
-                .on_disabled_hover_text("Restore this project before adding a child.").clicked() {
-                self.create(true, id);
-                ui.close_menu();
-            }
-            if let Some(id) = id && ui.button("Edit project").clicked() {
+            let (label, mods, key) = if id.is_some() { ("New child project [a]", Modifiers::NONE, Key::A) } else { ("New project [Alt+P]", Modifiers::ALT, Key::P) };
+            if ui.add_enabled_ui(active, |ui| command(ui, label, mods, key)).inner { self.create(true, id); }
+            if let Some(id) = id && command(ui, "Edit project [e]", Modifiers::NONE, Key::E) {
                 self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
-                ui.close_menu();
             }
         }).is_some()
     }
@@ -156,18 +151,19 @@ impl Workspace {
         });
         let ids = self.filter.snippets(self.vault.collection());
         if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
-        if !project_menu_open { self.shortcuts(ctx, &ids); }
+        let mut snippet_menu_open = false;
         egui::SidePanel::right("properties").default_width(300.0).show(ctx, |ui| self.properties_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
-                for id in ids {
-                    self.snippet_row(ui, id);
+                for &id in &ids {
+                    snippet_menu_open |= ui.push_id(id, |ui| self.snippet_row(ui, id)).inner;
                     ui.separator();
                 }
             });
         });
+        if !project_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids); }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
             Err(e) => self.message = format!("{e:#}"),
@@ -175,23 +171,25 @@ impl Workspace {
         }
     }
 
-    fn snippet_row(&mut self, ui: &mut egui::Ui, id: Id) {
+    fn snippet_row(&mut self, ui: &mut egui::Ui, id: Id) -> bool {
         let item = &self.vault.collection().snippets[&id];
         let preview: String = item.body.lines().next().unwrap_or("").chars().take(90).collect();
         let preview = super::code::layout(ui, &preview, super::code::snippet_language(item));
         let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, COPY_ICON);
-        if copied {
-            self.message = match self.copy_snippet(ui.ctx(), id) {
-                Ok(()) => format!("Copied {}.", item.title),
-                Err(e) => e.to_string(),
-            };
-        } else if row.clicked() {
+        if copied { self.copy_snippet(ui.ctx(), id); }
+        if row.clicked() {
             row.surrender_focus();
             self.selected = Some(id);
             self.sidebar_project = false;
             self.history.focused = false;
             ui.ctx().request_repaint();
         }
+        row.context_menu(|ui| {
+            let archive = if self.vault.collection().snippets[&id].archived { "Restore from archive [r]" } else { "Archive [r]" };
+            if command(ui, "Copy content [y]", Modifiers::NONE, Key::Y) { self.copy_snippet(ui.ctx(), id); }
+            if command(ui, "Edit [e]", Modifiers::NONE, Key::E) { self.edit_snippet(id); }
+            if command(ui, archive, Modifiers::NONE, Key::R) { self.toggle_archive(id); }
+        }).is_some()
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id]) {
@@ -203,28 +201,40 @@ impl Workspace {
             if key(Key::H) || key(Key::Escape) || key(Key::ArrowLeft) { self.history.focused = false; }
             return;
         }
+        if ctx.input_mut(|i| i.modifiers == Modifiers::ALT && i.consume_key(Modifiers::ALT, Key::P)) { self.create(true, self.filter.project); return; }
+        if self.sidebar_project && key(Key::E) && let Some(id) = self.filter.project {
+            self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
+            return;
+        }
         if key(Key::A) { self.create(self.sidebar_project && self.filter.project.is_some(), self.filter.project); }
         if let Some(id) = self.selected {
             let index = ids.iter().position(|&x| x == id).unwrap();
             if key(Key::J) || key(Key::ArrowDown) { self.selected = ids.get(index + 1).copied().or(Some(id)); self.sidebar_project = false; }
             if key(Key::K) || key(Key::ArrowUp) { self.selected = Some(ids[index.saturating_sub(1)]); self.sidebar_project = false; }
-            if key(Key::E) || key(Key::Enter) { self.edit(Draft::Snippet(Some(id), self.vault.collection().snippets[&id].clone())); }
-            if key(Key::Y) && let Err(e) = self.copy_snippet(ctx, id) { self.message = e.to_string(); }
+            if key(Key::E) || key(Key::Enter) { self.edit_snippet(id); }
+            if key(Key::Y) { self.copy_snippet(ctx, id); }
+            if key(Key::R) { self.toggle_archive(id); }
         }
     }
 
-    fn copy_snippet(&self, ctx: &egui::Context, id: Id) -> Result<()> {
+    fn edit_snippet(&mut self, id: Id) {
+        self.edit(Draft::Snippet(Some(id), self.vault.collection().snippets[&id].clone()));
+    }
+
+    fn copy_snippet(&mut self, ctx: &egui::Context, id: Id) {
         let data = self.vault.collection();
         let item = &data.snippets[&id];
-        ctx.copy_text(CopyMode::for_snippet(id, item).render(data, &item.body)?);
-        Ok(())
+        self.message = match CopyMode::for_snippet(id, item).render(data, &item.body) {
+            Ok(text) => { ctx.copy_text(text); format!("Copied {}.", item.title) }
+            Err(e) => e.to_string(),
+        };
     }
 
     fn properties_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Properties");
         let Some(id) = self.selected else { ui.weak("Select a snippet."); return };
         egui::ScrollArea::vertical().id_salt("metadata").max_height(ui.available_height() * 0.4).show(ui, |ui| {
-            if let Err(e) = self.properties(ui, id) { self.message = format!("{e:#}"); }
+            self.properties(ui, id);
         });
         ui.separator();
         egui::ScrollArea::vertical().id_salt("revisions").show(ui, |ui| {
@@ -232,7 +242,7 @@ impl Workspace {
         });
     }
 
-    fn properties(&mut self, ui: &mut egui::Ui, id: Id) -> Result<()> {
+    fn properties(&self, ui: &mut egui::Ui, id: Id) {
         let c = self.vault.collection();
         let item = &c.snippets[&id];
         ui.strong(&item.title);
@@ -240,17 +250,17 @@ impl Workspace {
         ui.label(item.project.map(|p| c.project_path(p)).unwrap_or_else(|| "Unfiled".into()));
         ui.label(format!("{} · {}", item.status.label(), item.tags.iter().cloned().collect::<Vec<_>>().join(", ")));
         if !item.notes.is_empty() { ui.label(&item.notes); }
-        if ui.button("Copy content (y)").clicked() { self.copy_snippet(ui.ctx(), id)?; }
-        if ui.button("Edit (e)").clicked() { self.edit(Draft::Snippet(Some(id), item.clone())); }
-        let archived = self.vault.collection().snippets[&id].archived;
-        if ui.button(if archived { "Restore from archive" } else { "Archive" }).clicked() {
-            self.vault.update(|c| {
-                ensure!(!matches!(c.draft, Some(Draft::Snippet(Some(target), _)) if target == id), "Resume the affected draft first");
-                c.snippets.get_mut(&id).unwrap().archived = !archived;
-                Ok(())
-            })?;
-            self.history.invalidate();
+    }
+
+    fn toggle_archive(&mut self, id: Id) {
+        match self.vault.update(|c| {
+            ensure!(!matches!(c.draft, Some(Draft::Snippet(Some(target), _)) if target == id), "Resume the affected draft first");
+            let item = c.snippets.get_mut(&id).unwrap();
+            item.archived = !item.archived;
+            Ok(())
+        }) {
+            Ok(()) => self.history.invalidate(),
+            Err(e) => self.message = format!("{e:#}"),
         }
-        Ok(())
     }
 }
