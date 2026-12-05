@@ -1,4 +1,6 @@
 //! Offline vault and application data, independent of a terminal or event loop.
+#[cfg(any(feature = "desktop", feature = "tui"))]
+pub mod capture;
 pub mod model;
 pub mod template;
 #[cfg(any(feature = "desktop", feature = "tui"))]

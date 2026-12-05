@@ -50,15 +50,36 @@ fn open(path: &Path) -> Result<App> {
     Ok(App::new(Vault::open(path, fixture_key())?))
 }
 
+#[cfg(windows)]
+#[path = "../../tests/support/windows_acl.rs"]
+mod windows_acl;
+
+#[test]
+fn capture_title_can_be_kept_or_replaced() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    #[cfg(windows)]
+    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    press(&mut app, "a");
+    let Some(Modal::Editor(editor)) = &app.modal else { panic!("expected capture") };
+    let title = editor.fields[0].value();
+    assert!(title.ends_with(" Snep"));
+    assert_eq!(title.len(), 20);
+    key(&mut app, K::Tab);
+    save(&mut app);
+    assert_eq!(app.snippet().unwrap().title, title);
+    press(&mut app, "a");
+    app.paste("Custom title");
+    save(&mut app);
+    assert_eq!(app.snippet().unwrap().title, "Custom title");
+    Ok(())
+}
+
 #[test]
 fn template_copy_expands_but_internal_duplicate_keeps_source() -> Result<()> {
     let temp = tempfile::tempdir()?;
     #[cfg(windows)]
-    {
-        #[path = "../../tests/support/windows_acl.rs"]
-        mod windows_acl;
-        windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
-    }
+    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     create_snippet(&mut app, "Leaf", "copied text");
     let id = app.selected_snippet()?;

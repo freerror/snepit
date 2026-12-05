@@ -17,7 +17,7 @@ impl Field {
         Self { text, ending, editable, multiline }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, name: &'static str, focus: bool) {
+    fn show(&mut self, ui: &mut egui::Ui, name: &'static str) {
         ui.label(name);
         if !self.editable {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
@@ -28,8 +28,7 @@ impl Field {
         } else {
             egui::TextEdit::singleline(&mut self.text)
         };
-        let response = ui.add(widget.id(egui::Id::new(name)).desired_width(f32::INFINITY));
-        if focus { response.request_focus(); }
+        ui.add(widget.id(egui::Id::new(name)).desired_width(f32::INFINITY));
     }
 
     fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
@@ -52,6 +51,8 @@ fn valid(s: &str, multiline: bool) -> bool {
 
 pub enum Action { Save, Park }
 
+enum TitleFocus { Cursor, SelectAll }
+
 pub struct Editor {
     original: Draft,
     title: Field,
@@ -60,12 +61,19 @@ pub struct Editor {
     tags: Field,
     language: Option<String>,
     expand_on_copy: bool,
-    focus_title: bool,
+    focus_title: Option<TitleFocus>,
     rejected: bool,
 }
 
 impl Editor {
     pub fn new(draft: Draft) -> Self {
+        let capture = matches!(draft, Draft::Snippet(None, _));
+        let mut form = Self::resume(draft);
+        if capture { form.focus_title = Some(TitleFocus::SelectAll); }
+        form
+    }
+
+    pub fn resume(draft: Draft) -> Self {
         let (title, notes, body, tags, language) = match &draft {
             Draft::Snippet(_, s) => (&s.title, &s.notes, s.body.as_str(), s.tags.iter().cloned().collect::<Vec<_>>().join(", "), s.language.clone()),
             Draft::Project(_, p) => (&p.title, &p.notes, "", String::new(), None),
@@ -74,8 +82,24 @@ impl Editor {
             title: Field::new(title, false), notes: Field::new(notes, true),
             body: Field::new(body, true), tags: Field::new(&tags, false),
             expand_on_copy: matches!(&draft, Draft::Snippet(_, s) if s.expand_on_copy),
-            original: draft, language, focus_title: true, rejected: false,
+            original: draft, language, focus_title: Some(TitleFocus::Cursor), rejected: false,
         }
+    }
+
+    fn show_title(&mut self, ui: &mut egui::Ui) {
+        if let Some(focus) = self.focus_title.take() && self.title.editable {
+            use egui::text::{CCursor, CCursorRange};
+            let id = egui::Id::new("Title");
+            let end = CCursor::new(self.title.text.chars().count());
+            let mut state = egui::text_edit::TextEditState::default();
+            state.cursor.set_char_range(Some(match focus {
+                TitleFocus::SelectAll => CCursorRange::two(CCursor::new(0), end),
+                TitleFocus::Cursor => CCursorRange::one(end),
+            }));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        self.title.show(ui, "Title");
     }
 
     pub fn updated(&self) -> Draft {
@@ -143,15 +167,14 @@ impl Editor {
             if self.rejected { ui.label("Paste rejected: unsupported control character or multiline text in a single-line field."); }
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
-                self.title.show(ui, "Title", self.focus_title);
-                self.focus_title = false;
+                self.show_title(ui);
                 if matches!(self.original, Draft::Snippet(..)) {
                     ui.horizontal(|ui| self.snippet_options(ui));
                     let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
                     self.body.show_content(ui, language);
-                    self.tags.show(ui, "Tags (comma-separated)", false);
+                    self.tags.show(ui, "Tags (comma-separated)");
                 }
-                self.notes.show(ui, "Notes", false);
+                self.notes.show(ui, "Notes");
             });
         });
         action
@@ -189,7 +212,8 @@ mod tests {
     #[test]
     fn capture_form_accepts_a_title_but_rejects_multiline_title_paste() {
         let ctx = egui::Context::default();
-        let mut form = Editor::new(Draft::Snippet(None, Default::default()));
+        let item = snepit::model::Snippet { title: snepit::capture::default_title(), ..Default::default() };
+        let mut form = Editor::new(Draft::Snippet(None, item));
         for events in [vec![], vec![egui::Event::Paste("Example".into())], vec![egui::Event::Paste("a\nb".into())]] {
             let input = egui::RawInput { events, ..Default::default() };
             let _ = ctx.run(input, |ctx| { form.show(ctx); });
@@ -197,6 +221,13 @@ mod tests {
         let Draft::Snippet(None, item) = form.updated() else { panic!("expected a capture form") };
         assert_eq!(item.title, "Example");
         assert!(form.rejected);
+
+        // A parked, not-yet-saved capture is not a fresh capture.
+        let mut resumed = Editor::resume(form.updated());
+        for events in [vec![], vec![egui::Event::Text("!".into())]] {
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| { resumed.show(ctx); });
+        }
+        assert_eq!(resumed.title.text, "Example!");
     }
 
     #[test]

@@ -39,6 +39,7 @@ impl App {
             tags.extend(context.tags.iter().cloned());
         }
         let snippet = Snippet {
+            title: snepit::capture::default_title(),
             tags,
             project: destination,
             status: self.filter.status.unwrap_or_default(),

@@ -45,7 +45,7 @@ impl Workspace {
         } else {
             let mut tags = self.filter.tags.clone();
             if let Some(c) = self.filter.context.and_then(|i| data.contexts.get(i)) { tags.extend(c.tags.iter().cloned()); }
-            Draft::Snippet(None, Snippet { project: parent, tags, ..Default::default() })
+            Draft::Snippet(None, Snippet { title: snepit::capture::default_title(), project: parent, tags, ..Default::default() })
         };
         self.edit(doc);
     }
@@ -103,7 +103,7 @@ impl Workspace {
         if self.vault.collection().draft.is_some() {
             egui::TopBottomPanel::top("draft").show(ctx, |ui| { ui.horizontal(|ui| {
                 ui.label("Parked editor draft");
-                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(Editor::new); self.discard = false; }
+                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(Editor::resume); self.discard = false; }
                 if !self.discard { if ui.button("Discard…").clicked() { self.discard = true; } }
                 else {
                     if ui.button("Confirm discard").clicked() {

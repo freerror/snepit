@@ -10,7 +10,7 @@
 - *Done*: Facts are a decision record detail prefixed with `*Fact*: `.
 - *Done*: The only identifier of decisions records is the english sentence of the level 2 title.
 - *Done*: No prefixed IDs are used to identify decision records.
-- *Decided*: The Orchestrator records agreed decisions in the canonical ADRs by default and leaves them uncommitted.
+- *Decided*: Asked agents records agreed decisions in the canonical ADRs by default and leaves them uncommitted.
 - *Decided*: Human engineers review and edit the ADRs before changes are committed to the cannonical source.
 - *Decided*: State the rule, not its implementation. Keep delivery references and evidence outside the record.
 

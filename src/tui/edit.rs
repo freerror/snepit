@@ -179,7 +179,10 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(document: Document, notes: bool, insert: bool) -> Self {
-        let fields = fields(&document);
+        let mut fields = fields(&document);
+        if insert && !notes && matches!(&document, Document::Item(Draft::Snippet(None, _))) {
+            fields[0].select_all();
+        }
         let index = if notes { fields.len() - 1 } else { 0 };
         let expand_on_copy = match &document {
             Document::Item(Draft::Snippet(_, s)) => Some(s.expand_on_copy),
