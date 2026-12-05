@@ -101,9 +101,15 @@ fn draw_row(
                     detail.size().y + 2.0 * INSET,
                 ),
             );
-            ui.painter().rect_stroke(
+            let fill = if ui.visuals().dark_mode {
+                ui.visuals().extreme_bg_color
+            } else {
+                ui.visuals().code_bg_color
+            };
+            ui.painter().rect(
                 frame,
                 3,
+                fill,
                 ui.visuals().widgets.noninteractive.bg_stroke,
                 egui::StrokeKind::Inside,
             );
@@ -175,6 +181,65 @@ mod tests {
         );
         assert!(text.galley.size().y <= clip.height() + 0.1);
         assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == clip.expand(3.0) && r.stroke.width > 0.0)));
+    }
+
+    #[test]
+    fn preview_surface_and_highlighted_text_contrast_in_both_themes() {
+        let item = snepit::model::Snippet {
+            title: "Cargo.toml".into(),
+            body: "name = \"value\" # comment".into(),
+            ..Default::default()
+        };
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            ctx.set_theme(theme);
+            let out = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let preview = super::super::code::preview(ui, &item);
+                    snippet(ui, true, &item.title, preview, "C");
+                });
+            });
+            let (clip, text) = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == item.body => {
+                        Some((s.clip_rect, t))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let bg = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect == clip.expand(3.0) => Some(r.fill),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(bg.a(), 255);
+            let light = theme == egui::Theme::Light;
+            assert!(if light {
+                (200..250).contains(&bg.r())
+            } else {
+                bg.r() < 27
+            });
+            assert_eq!((bg.r(), bg.g()), (bg.g(), bg.b()));
+            let luminance = |c| {
+                let c = egui::Rgba::from(c);
+                0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+            };
+            for section in &text.galley.job.sections {
+                let (bg, fg) = (luminance(bg), luminance(section.format.color));
+                let (bright, dark) = if light { (bg, fg) } else { (fg, bg) };
+                let ratio = (bright + 0.05) / (dark + 0.05);
+                assert!(
+                    ratio >= 4.5,
+                    "{theme:?} {:?}: {ratio:.2}:1",
+                    section.format.color
+                );
+            }
+        }
     }
 
     #[test]

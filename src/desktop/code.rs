@@ -98,8 +98,14 @@ pub fn preview(ui: &egui::Ui, item: &snepit::model::Snippet) -> LayoutJob {
     let mut job = layout(ui, &text, snippet_language(item));
     let mut font = egui::TextStyle::Monospace.resolve(ui.style());
     font.size *= 0.75;
+    let (ink, amount) = if ui.visuals().dark_mode {
+        (egui::Color32::WHITE, 0.25)
+    } else {
+        (egui::Color32::BLACK, 0.40)
+    };
     for section in &mut job.sections {
         section.format.font_id = font.clone();
+        section.format.color = section.format.color.lerp_to_gamma(ink, amount);
     }
     job.break_on_newline = true;
     job.wrap = Default::default(); // Keep each source line on one row; the painter clips at the frame.
