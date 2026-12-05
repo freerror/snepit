@@ -7,7 +7,7 @@ default-run = "snepit"
 
 [features]
 default = ["tui"]
-desktop = ["dep:eframe", "dep:wgpu"]
+desktop = ["dep:eframe", "dep:known-folders", "dep:wgpu"]
 tui = ["dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar", "dep:time"]
 
 [[bin]]
@@ -44,6 +44,7 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled-sq
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+known-folders = { version = "1.4", optional = true }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"], optional = true }
 # Enable the D3D12 backend (including Windows' software adapter) for eframe.
 wgpu = { version = "24", default-features = false, features = ["dx12"], optional = true }

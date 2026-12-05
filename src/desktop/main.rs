@@ -18,13 +18,29 @@ struct Gate {
     error: String,
 }
 
+fn default_vault_path(local_app_data: Option<PathBuf>) -> Option<PathBuf> {
+    let base = local_app_data.filter(|p| p.is_absolute());
+    #[cfg(windows)]
+    let base = base.or_else(|| known_folders::get_known_folder_path(known_folders::KnownFolder::LocalAppData));
+    Some(base?.join("Snepit").join("vault.git"))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn missing_localappdata_still_prefills_the_vault_path() {
+    let path = default_vault_path(None).expect("Windows local application data folder");
+    assert!(path.is_absolute());
+    assert!(path.ends_with("Snepit/vault.git"));
+    assert_eq!(default_vault_path(Some("relative".into())), Some(path));
+}
+
 impl Default for Gate {
     fn default() -> Self {
-        let path = env::var_os("LOCALAPPDATA").map(PathBuf::from)
-            .filter(|p| p.is_absolute()).map(|p| p.join("Snepit").join("vault.git"));
-        Self { path: path.and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_default(),
-            secret: Zeroizing::new(String::new()), confirmation: Zeroizing::new(String::new()),
-            create: false, error: String::new() }
+        let path = default_vault_path(env::var_os("LOCALAPPDATA").map(PathBuf::from))
+            .and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_default();
+        let error = if path.is_empty() { "Could not determine the default vault directory. Enter its absolute path." } else { "" };
+        Self { path, secret: Zeroizing::new(String::new()), confirmation: Zeroizing::new(String::new()),
+            create: false, error: error.into() }
     }
 }
 
