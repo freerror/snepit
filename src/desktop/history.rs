@@ -155,8 +155,11 @@ impl History {
     }
 
     fn list(&mut self, ui: &mut egui::Ui, vault: &Vault, id: Id) -> Result<()> {
-        let search =
-            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Find revision (/)"));
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.query)
+                .desired_width(f32::INFINITY)
+                .hint_text("Find revision (/)"),
+        );
         if search.changed() {
             self.cursor = 0;
         }

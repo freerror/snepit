@@ -86,6 +86,26 @@ pub fn layout(ui: &egui::Ui, text: &str, language: &str) -> LayoutJob {
     )
 }
 
+/// Keep list previews small without changing the source used by edit or copy.
+pub fn preview(ui: &egui::Ui, item: &snepit::model::Snippet) -> LayoutJob {
+    let text = item
+        .body
+        .lines()
+        .take(5)
+        .map(|line| line.chars().take(180).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut job = layout(ui, &text, snippet_language(item));
+    let mut font = egui::TextStyle::Monospace.resolve(ui.style());
+    font.size *= 0.75;
+    for section in &mut job.sections {
+        section.format.font_id = font.clone();
+    }
+    job.break_on_newline = true;
+    job.wrap = Default::default(); // Keep each source line on one row; the painter clips at the frame.
+    job
+}
+
 // Keep TOML highlighting even though it isn't in Syntect's default syntax set.
 fn toml_layout(ui: &egui::Ui, text: &str) -> LayoutJob {
     use toml_parser::{Source, lexer::TokenKind};

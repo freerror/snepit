@@ -44,8 +44,13 @@ fn draw_row(
         )
     };
     let heading = layout(title.into());
-    let detail = preview.map(|job| layout(job.into()));
-    let text_height = heading.size().y + detail.as_ref().map_or(0.0, |g| g.size().y);
+    let detail = preview.map(|job| ui.fonts(|f| f.layout_job(job)));
+    const INSET: f32 = 3.0;
+    const GAP: f32 = 2.0;
+    let text_height = heading.size().y
+        + detail
+            .as_ref()
+            .map_or(0.0, |g| GAP + g.size().y + 2.0 * INSET);
     let height = (text_height + 2.0 * padding.y).max(ui.spacing().interact_size.y);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     response.widget_info(|| {
@@ -88,8 +93,22 @@ fn draw_row(
         }
         let pos = egui::pos2(rect.left() + padding.x, rect.center().y - text_height / 2.0);
         if let Some(detail) = detail {
-            ui.painter().galley(
-                pos + egui::vec2(0.0, heading.size().y),
+            let top = pos + egui::vec2(0.0, heading.size().y + GAP);
+            let frame = egui::Rect::from_min_size(
+                top,
+                egui::vec2(
+                    (width - reserved - 2.0 * padding.x).max(1.0),
+                    detail.size().y + 2.0 * INSET,
+                ),
+            );
+            ui.painter().rect_stroke(
+                frame,
+                3,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().with_clip_rect(frame.shrink(INSET)).galley(
+                top + egui::Vec2::splat(INSET),
                 detail,
                 visuals.text_color(),
             );
@@ -111,6 +130,52 @@ pub fn value<T: PartialEq>(ui: &mut Ui, current: &mut T, option: T, title: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_shows_five_small_source_lines_inside_its_outline() {
+        let ctx = egui::Context::default();
+        let item = snepit::model::Snippet {
+            body: format!("{}\r\n\r\nthird\nfourth\nfifth\nsixth", "λ".repeat(500)),
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(260., 240.),
+            )),
+            ..Default::default()
+        };
+        let out =
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(240.0);
+                    let preview = super::super::code::preview(ui, &item);
+                    assert!(
+                        preview.sections.iter().all(|s| s.format.font_id.size
+                            < TextStyle::Monospace.resolve(ui.style()).size)
+                    );
+                    snippet(ui, false, "Title", preview, "C");
+                });
+            });
+        let (clip, text) = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text.ends_with("fifth") => {
+                    Some((s.clip_rect, t))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(text.galley.rows.len(), 5);
+        assert!(
+            text.galley.size().x > clip.width(),
+            "galley {:?}, clip {clip:?}",
+            text.galley.size()
+        );
+        assert!(text.galley.size().y <= clip.height() + 0.1);
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == clip.expand(3.0) && r.stroke.width > 0.0)));
+    }
 
     #[test]
     fn snippet_highlight_covers_the_copy_icon_on_selection_and_hover() {

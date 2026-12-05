@@ -67,32 +67,74 @@ impl Gate {
         } else { Vault::open(&path, key) }
     }
 
-    fn show(&mut self, ctx: &egui::Context) -> Option<Vault> {
-        let mut submit = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Snepit");
-            ui.label("Offline snippet vault");
-            ui.separator();
-            ui.set_max_width(620.0);
-            rows::value(ui, &mut self.create, false, "Unlock existing");
-            rows::value(ui, &mut self.create, true, "Create new vault");
-            ui.label("Vault directory");
-            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
-            ui.label("Passphrase");
-            let pass = ui.add(egui::TextEdit::singleline(&mut *self.secret).password(true));
-            if self.create {
-                ui.label("Confirm passphrase");
-                let confirm = ui.add(egui::TextEdit::singleline(&mut *self.confirmation).password(true));
-                submit |= confirm.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                ui.weak("Use at least 12 characters. Lost passphrases cannot be recovered.");
-            } else { submit |= pass.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)); }
-            submit |= ui.button(if self.create { "Create and open" } else { "Unlock" }).clicked();
-            if !self.error.is_empty() { ui.label(&self.error); }
+    fn fields(&mut self, ui: &mut egui::Ui) -> bool {
+        ui.colored_label(ui.visuals().hyperlink_color, "SNEPIT   /   LOCAL VAULT");
+        ui.heading(if self.create { "Create your snippet vault" } else { "Welcome to Snepit" });
+        ui.label("Keep your snippets in an encrypted vault on this device.");
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.create, false, "Unlock existing");
+            ui.selectable_value(&mut self.create, true, "Create new vault");
         });
+        ui.separator();
+        ui.label("Vault directory");
+        ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
+        ui.label("Passphrase");
+        let password = |ui: &mut egui::Ui, value: &mut String| {
+            ui.add(egui::TextEdit::singleline(value).password(true).desired_width(f32::INFINITY))
+        };
+        let mut last = password(ui, &mut self.secret);
+        if self.create {
+            ui.label("Confirm passphrase");
+            last = password(ui, &mut self.confirmation);
+            ui.weak("Use at least 12 characters. Lost passphrases cannot be recovered.");
+        }
+        if !self.error.is_empty() { ui.colored_label(ui.visuals().error_fg_color, &self.error); }
+        ui.add_space(8.0);
+        let label = if self.create { "Create and open" } else { "Unlock vault" };
+        ui.add_sized([ui.available_width(), 32.0], egui::Button::new(label)).clicked()
+            || (last.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+    }
+
+    fn show(&mut self, ctx: &egui::Context) -> Option<Vault> {
+        let bounds = egui::CentralPanel::default().show(ctx, |ui| ui.max_rect()).inner;
+        let submit = egui::Area::new("welcome card".into())
+            .pivot(egui::Align2::CENTER_CENTER).fixed_pos(bounds.center()).constrain_to(bounds)
+            .movable(false).show(ctx, |ui| {
+                egui::Frame::group(ui.style()).inner_margin(20).corner_radius(10)
+                    .fill(ui.visuals().faint_bg_color).show(ui, |ui| {
+                        ui.set_width((bounds.width() - 48.0).clamp(1.0, 420.0));
+                        egui::ScrollArea::vertical().max_height((bounds.height() - 48.0).max(1.0))
+                            .show(ui, |ui| self.fields(ui)).inner
+                    }).inner
+            }).inner;
         if submit {
             match self.unlock() { Ok(v) => return Some(v), Err(e) => self.error = format!("{e:#}") }
         }
         None
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn welcome_card_centers_both_modes_and_keeps_passwords_masked() {
+    let ctx = egui::Context::default();
+    let mut gate = Gate::default();
+    gate.secret.push_str("private fixture");
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(850.0, 500.0));
+    for create in [false, true] {
+        gate.create = create;
+        let mut frame = || ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| { gate.show(ctx); });
+        frame();
+        let out = frame();
+        let card = egui::AreaState::load(&ctx, "welcome card".into()).unwrap().rect();
+        assert!(bounds.contains_rect(card));
+        assert!(card.center().distance(bounds.center()) <= 1.0);
+        let texts: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.text.as_str()), _ => None,
+        }).collect();
+        assert_eq!(texts.contains(&"Confirm passphrase"), create);
+        assert!(!texts.contains(&"private fixture"));
     }
 }
 

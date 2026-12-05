@@ -152,7 +152,8 @@ impl Workspace {
         let ids = self.filter.snippets(self.vault.collection());
         if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
         let mut snippet_menu_open = false;
-        egui::SidePanel::right("properties").default_width(300.0).show(ctx, |ui| self.properties_panel(ui));
+        let width = ctx.style().spacing.text_edit_width;
+        egui::SidePanel::right("properties").default_width(width).max_width(width).show(ctx, |ui| self.properties_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
@@ -173,8 +174,7 @@ impl Workspace {
 
     fn snippet_row(&mut self, ui: &mut egui::Ui, id: Id) -> bool {
         let item = &self.vault.collection().snippets[&id];
-        let preview: String = item.body.lines().next().unwrap_or("").chars().take(90).collect();
-        let preview = super::code::layout(ui, &preview, super::code::snippet_language(item));
+        let preview = super::code::preview(ui, item);
         let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, COPY_ICON);
         if copied { self.copy_snippet(ui.ctx(), id); }
         if row.clicked() {
