@@ -160,6 +160,7 @@ fn shortcuts(ui: &mut Ui) {
     ui.heading("Keyboard shortcuts");
     ui.strong("Workspace");
     ui.label("↑/k, ↓/j — Select snippet\na — Capture (add a child when a project row is selected)\ne or Enter — Edit snippet\ny — Copy snippet content\nShift+H — Focus revision history");
+    ui.label("Right-click All projects to create a root project, or right-click a project to add a child or edit it.");
     ui.strong("History");
     ui.label("↑/k, ↓/j — Select revision\ngg / Shift+G — First / last revision\n/ — Find revision\nEnter or v — Preview · x — Compare\nShift+R — Restore with confirmation\nh or Esc — Leave history");
     ui.strong("Editing");

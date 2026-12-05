@@ -2,8 +2,7 @@ use super::*;
 use snepit::model::Snippet;
 use zeroize::Zeroizing;
 
-#[path = "../../tests/support/windows_acl.rs"]
-mod windows_acl;
+use crate::windows_acl;
 
 struct Screen {
     ctx: egui::Context,

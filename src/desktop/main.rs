@@ -8,6 +8,10 @@ mod menu;
 mod rows;
 mod workspace;
 
+#[cfg(all(test, windows))]
+#[path = "../../tests/support/windows_acl.rs"]
+mod windows_acl;
+
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
 use snepit::Vault;

@@ -3,6 +3,10 @@ use anyhow::{Result, ensure};
 use eframe::egui::{self, Key};
 use snepit::{template::CopyMode, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
 
+#[cfg(all(test, any(windows, target_os = "linux")))]
+#[path = "workspace_tests.rs"]
+mod tests;
+
 pub struct Workspace {
     vault: Vault,
     filter: Filter,
@@ -30,9 +34,8 @@ impl Workspace {
         self.message.clear();
     }
 
-    fn create(&mut self, project: bool) {
+    fn create(&mut self, project: bool, parent: Option<Id>) {
         let data = self.vault.collection();
-        let parent = self.filter.project;
         if let Err(e) = data.check_active_destination(parent) { self.message = e.to_string(); return; }
         let doc = if project {
             Draft::Project(None, Project { parent, ..Default::default() })
@@ -66,6 +69,25 @@ impl Workspace {
         Ok(())
     }
 
+    // A secondary click targets this row without changing the active snippet filter.
+    fn project_row(&mut self, ui: &mut egui::Ui, id: Option<Id>, title: &str) -> bool {
+        let row = rows::value(ui, &mut self.filter.project, id, title)
+            .on_hover_text("Right-click for project actions");
+        if row.clicked() { self.sidebar_project = id.is_some(); }
+        row.context_menu(|ui| {
+            let active = self.vault.collection().check_active_destination(id).is_ok();
+            let label = if id.is_some() { "New child project" } else { "New project" };
+            if ui.add_enabled(active, egui::Button::new(label))
+                .on_disabled_hover_text("Restore this project before adding a child.").clicked() {
+                self.create(true, id);
+                ui.close_menu();
+            }
+            if let Some(id) = id && ui.button("Edit project").clicked() {
+                self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
+                ui.close_menu();
+            }
+        }).is_some()
+    }
 
     pub fn show(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
@@ -94,6 +116,7 @@ impl Workspace {
                 }
             }); });
         }
+        let mut project_menu_open = false;
         egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| {
             ui.heading("Contexts");
             if rows::value(ui, &mut self.filter.context, None, "All contexts").clicked() { self.sidebar_project = false; }
@@ -103,15 +126,11 @@ impl Workspace {
             ui.separator();
             ui.heading("Projects");
             ui.add(egui::TextEdit::singleline(&mut self.projects).hint_text("Find project"));
-            if rows::value(ui, &mut self.filter.project, None, "All projects").clicked() { self.sidebar_project = false; }
-            if ui.button("+ Project here").clicked() { self.create(true); }
-            if let Some(id) = self.filter.project && ui.button("Edit project").clicked() {
-                self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
-            }
+            project_menu_open |= self.project_row(ui, None, "All projects");
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let data = self.vault.collection();
-                for id in self.filter.projects(data, &self.projects) {
-                    if rows::value(ui, &mut self.filter.project, Some(id), &data.project_path(id)).clicked() { self.sidebar_project = true; }
+                for id in self.filter.projects(self.vault.collection(), &self.projects) {
+                    let path = self.vault.collection().project_path(id);
+                    project_menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(id), &path)).inner;
                 }
             });
         });
@@ -134,10 +153,10 @@ impl Workspace {
         });
         let ids = self.filter.snippets(self.vault.collection());
         if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
-        self.shortcuts(ctx, &ids);
+        if !project_menu_open { self.shortcuts(ctx, &ids); }
         egui::SidePanel::right("properties").default_width(300.0).show(ctx, |ui| self.properties_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false); } });
+            ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for id in ids {
@@ -173,7 +192,7 @@ impl Workspace {
             if key(Key::H) || key(Key::Escape) || key(Key::ArrowLeft) { self.history.focused = false; }
             return;
         }
-        if key(Key::A) { self.create(self.sidebar_project && self.filter.project.is_some()); }
+        if key(Key::A) { self.create(self.sidebar_project && self.filter.project.is_some(), self.filter.project); }
         if let Some(id) = self.selected {
             let index = ids.iter().position(|&x| x == id).unwrap();
             if key(Key::J) || key(Key::ArrowDown) { self.selected = ids.get(index + 1).copied().or(Some(id)); self.sidebar_project = false; }
