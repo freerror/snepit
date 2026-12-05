@@ -7,6 +7,9 @@ use snepit::{template::CopyMode, Vault, model::{Draft, Id, Project, Snippet, par
 #[path = "workspace_tests.rs"]
 mod tests;
 
+// nf-fa-copy from the bundled Nerd Font.
+const COPY_ICON: &str = "\u{f0c5}";
+
 pub struct Workspace {
     vault: Vault,
     filter: Filter,
@@ -160,18 +163,7 @@ impl Workspace {
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for id in ids {
-                    let item = &self.vault.collection().snippets[&id];
-                    let preview: String = item.body.lines().next().unwrap_or("").chars().take(90).collect();
-                    let language = super::code::snippet_language(item);
-                    let preview = super::code::layout(ui, &preview, language);
-                    let row = rows::row(ui, self.selected == Some(id), &item.title, Some(preview));
-                    if row.clicked() {
-                        row.surrender_focus();
-                        self.selected = Some(id);
-                        self.sidebar_project = false;
-                        self.history.focused = false;
-                        ui.ctx().request_repaint();
-                    }
+                    self.snippet_row(ui, id);
                     ui.separator();
                 }
             });
@@ -180,6 +172,25 @@ impl Workspace {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
             Err(e) => self.message = format!("{e:#}"),
             Ok(false) => {}
+        }
+    }
+
+    fn snippet_row(&mut self, ui: &mut egui::Ui, id: Id) {
+        let item = &self.vault.collection().snippets[&id];
+        let preview: String = item.body.lines().next().unwrap_or("").chars().take(90).collect();
+        let preview = super::code::layout(ui, &preview, super::code::snippet_language(item));
+        let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, COPY_ICON);
+        if copied {
+            self.message = match self.copy_snippet(ui.ctx(), id) {
+                Ok(()) => format!("Copied {}.", item.title),
+                Err(e) => e.to_string(),
+            };
+        } else if row.clicked() {
+            row.surrender_focus();
+            self.selected = Some(id);
+            self.sidebar_project = false;
+            self.history.focused = false;
+            ui.ctx().request_repaint();
         }
     }
 
