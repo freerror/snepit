@@ -2,6 +2,7 @@
 
 mod code;
 mod editor;
+mod export;
 mod history;
 mod menu;
 mod rows;
@@ -97,7 +98,8 @@ struct Desktop { screen: Screen, menu: menu::Menu }
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        self.menu.show(ctx);
+        let vault = match &self.screen { Screen::Open(app) => Some(app.vault()), Screen::Locked(_) => None };
+        self.menu.show(ctx, vault);
         match &mut self.screen {
             Screen::Locked(gate) => if let Some(vault) = gate.show(ctx) {
                 self.screen = Screen::Open(Box::new(Workspace::new(vault)));

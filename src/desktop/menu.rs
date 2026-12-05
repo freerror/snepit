@@ -1,10 +1,14 @@
 use eframe::egui::{self, Button, Context, Event, Id, TextEdit, Theme, Ui, ViewportCommand};
 
+use super::export::ExportDialog;
+use snepit::Vault;
+
 #[derive(Default)]
 pub struct Menu {
     field: Option<Id>,
     clipboard_focus: Option<Id>,
     help: Option<Help>,
+    export: Option<ExportDialog>,
 }
 
 #[derive(Clone, Copy)]
@@ -15,12 +19,14 @@ enum Help {
 }
 
 impl Menu {
-    pub fn show(&mut self, ctx: &Context) {
+    pub fn show(&mut self, ctx: &Context, vault: Option<&Vault>) {
         if let Some(id) = self.clipboard_focus.take() {
             ctx.memory_mut(|m| m.request_focus(id));
         }
         let bar_active = egui::TopBottomPanel::top("application menu")
-            .show(ctx, |ui| egui::menu::bar(ui, |ui| self.bar(ui)).inner)
+            .show(ctx, |ui| {
+                egui::menu::bar(ui, |ui| self.bar(ui, vault.is_some())).inner
+            })
             .inner;
         let help_active = self.help.is_some();
         if let Some(help) = self.help {
@@ -47,7 +53,13 @@ impl Menu {
                 self.help = None;
             }
         }
-        if bar_active || help_active {
+        let exporting = self.export.is_some();
+        if let (Some(dialog), Some(vault)) = (&mut self.export, vault)
+            && dialog.show(ctx, vault)
+        {
+            self.export = None;
+        }
+        if bar_active || help_active || exporting {
             // Leave pointer and viewport events (especially close/park) alone. Esc
             // dismissing a menu must not also park a draft or exit history.
             ctx.input_mut(|i| {
@@ -66,7 +78,7 @@ impl Menu {
         }
     }
 
-    fn bar(&mut self, ui: &mut Ui) -> bool {
+    fn bar(&mut self, ui: &mut Ui, unlocked: bool) -> bool {
         let was_open = egui::menu::BarState::load(ui.ctx(), ui.id()).is_some();
         if !was_open && ui.input(|i| i.pointer.any_pressed()) {
             // Capture before the click on Edit takes focus from the field.
@@ -76,8 +88,14 @@ impl Menu {
                 .filter(|&id| TextEdit::load_state(ui.ctx(), id).is_some());
         }
         ui.menu_button("File", |ui| {
-            ui.add_enabled(false, Button::new("Export vault…"))
-                .on_disabled_hover_text("Export is not yet available.");
+            if ui
+                .add_enabled(unlocked, Button::new("Export vault…"))
+                .on_disabled_hover_text("Unlock the vault to export it.")
+                .clicked()
+            {
+                self.export = Some(ExportDialog::default());
+                ui.close_menu();
+            }
             ui.separator();
             if ui.button("Exit").clicked() {
                 ui.ctx().send_viewport_cmd(ViewportCommand::Close);

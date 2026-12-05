@@ -17,7 +17,7 @@ impl Screen {
             ..Default::default()
         };
         self.ctx.run(input, |ctx| {
-            self.menu.show(ctx);
+            self.menu.show(ctx, None);
             self.escaped |= ctx.input(|i| i.key_pressed(Key::Escape));
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.add(TextEdit::singleline(&mut self.text).id(Id::new("field")));
@@ -116,6 +116,7 @@ fn view_switches_theme_and_escape_only_closes_help_or_menu() {
     screen.escape();
     assert!(screen.menu.help.is_none());
     screen.click("File");
-    screen.click("Export vault…"); // Disabled: stays open, no command.
+    screen.click("Export vault…"); // Locked vault: stays open, no command.
+    assert!(screen.menu.export.is_none());
     screen.escape();
 }

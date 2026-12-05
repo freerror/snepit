@@ -22,6 +22,8 @@ impl Workspace {
             sidebar_project: false, editor: None, discard: false, message: String::new(), history: History::default() }
     }
 
+    pub fn vault(&self) -> &Vault { &self.vault }
+
     fn edit(&mut self, doc: Draft) {
         if self.vault.collection().draft.is_some() { self.message = "Resume or discard the parked draft first.".into(); return; }
         self.editor = Some(Editor::new(doc));

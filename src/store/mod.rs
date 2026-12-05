@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{cell::OnceCell, fs::File, path::Path};
 use zeroize::Zeroizing;
 
+mod export;
 mod history;
 mod platform;
 mod projects;
