@@ -1,4 +1,4 @@
-use super::rows;
+use super::{code, rows};
 
 #[cfg(all(test, windows))]
 #[path = "history_tests.rs"]
@@ -47,7 +47,11 @@ pub struct History {
 }
 
 enum Dialog {
-    Content { title: String, body: String },
+    Content {
+        title: String,
+        body: String,
+        language: &'static str,
+    },
     Restore(Revision),
 }
 
@@ -207,10 +211,10 @@ impl History {
         };
         let response = egui::Modal::new("revision dialog".into()).show(ctx, |ui| {
             match dialog {
-                Dialog::Content { title, body } => {
+                Dialog::Content { title, body, language } => {
                     ui.set_width((ctx.screen_rect().width() * 0.75).min(900.0));
                     ui.heading(title);
-                    egui::ScrollArea::both().max_height(ctx.screen_rect().height() * 0.65).show(ui, |ui| { ui.monospace(body); });
+                    egui::ScrollArea::both().max_height(ctx.screen_rect().height() * 0.65).show(ui, |ui| { ui.label(code::layout(ui, body, language)); });
                     if ui.button("Copy (y)").clicked() || pressed(ctx, Modifiers::NONE, Key::Y) { ctx.copy_text(body.clone()); }
                     (ui.button("Close (Esc)").clicked(), false)
                 }
@@ -298,6 +302,7 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
     if matches!(action, Action::Preview) {
         return Ok(Dialog::Content {
             title: format!("{} · {}", old.title, version_label(revision)),
+            language: code::language(&old.title, old.tags.iter().map(String::as_str)),
             body: old.body,
         });
     }
@@ -316,6 +321,7 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
     };
     Ok(Dialog::Content {
         title: "Compare content".into(),
+        language: code::PLAIN,
         body,
     })
 }

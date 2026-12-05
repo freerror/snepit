@@ -44,7 +44,7 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     let (mut id, mut other) = (0, 0);
     vault.update(|c| {
         id = c.add_snippet(Snippet {
-            title: "First".into(),
+            title: "First.sh".into(),
             body: "old\n".into(),
             ..Default::default()
         });
@@ -86,7 +86,9 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     assert_eq!(screen.history.cursor, 1);
     assert!(!screen.history.modal_open());
     screen.frame(Some((Modifiers::NONE, Key::V)));
-    assert!(matches!(&screen.history.dialog, Some(Dialog::Content {body, ..}) if body == "old\n"));
+    assert!(
+        matches!(&screen.history.dialog, Some(Dialog::Content {body, language, ..}) if body == "old\n" && *language == code::language("old.sh", std::iter::empty()))
+    );
     screen.frame(None);
     screen.frame(Some((Modifiers::NONE, Key::Escape)));
     screen.frame(Some((Modifiers::NONE, Key::X)));

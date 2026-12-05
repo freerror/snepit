@@ -1,20 +1,39 @@
 use eframe::egui::{self, text::LayoutJob};
 use egui_extras::syntax_highlighting::{CodeTheme, highlight};
 
-/// Use the lightweight highlighter's supported languages; don't color prose as code.
+use std::sync::LazyLock;
+use syntect::parsing::SyntaxSet;
+
+pub const PLAIN: &str = "Plain Text";
+static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+
+/// Prefer the first recognized tag to the title extension. Don't guess from the body.
 pub fn language<'a>(title: &'a str, tags: impl Iterator<Item = &'a str>) -> &'static str {
     tags.chain(title.rsplit_once('.').map(|(_, ext)| ext))
-        .find_map(|hint| match hint.trim().to_ascii_lowercase().as_str() {
-            "rust" | "rs" => Some("Rust"),
-            "python" | "py" => Some("Python"),
-            "c" | "h" | "cpp" | "hpp" | "cc" | "cxx" | "c++" => Some("C++"),
-            "toml" => Some("TOML"),
-            _ => None,
+        .find_map(|hint| {
+            let hint = hint.trim();
+            if hint.eq_ignore_ascii_case("toml") {
+                return Some("TOML");
+            }
+            let token = if ["bash", "shell", "sh"]
+                .iter()
+                .any(|s| hint.eq_ignore_ascii_case(s))
+            {
+                "Bourne Again Shell (bash)"
+            } else {
+                hint
+            };
+            SYNTAXES
+                .find_syntax_by_token(token)
+                .map(|s| s.name.as_str())
         })
-        .unwrap_or("Plain text")
+        .unwrap_or(PLAIN)
 }
 
 pub fn layout(ui: &egui::Ui, text: &str, language: &str) -> LayoutJob {
+    if language == "TOML" {
+        return toml_layout(ui, text);
+    }
     highlight(
         ui.ctx(),
         ui.style(),
@@ -22,6 +41,26 @@ pub fn layout(ui: &egui::Ui, text: &str, language: &str) -> LayoutJob {
         text,
         language,
     )
+}
+
+// Keep TOML highlighting even though it isn't in Syntect's default syntax set.
+fn toml_layout(ui: &egui::Ui, text: &str) -> LayoutJob {
+    use toml_parser::{Source, lexer::TokenKind};
+    let mut job = LayoutJob::default();
+    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
+    for token in Source::new(text).lex() {
+        let color = match token.kind() {
+            TokenKind::Comment => ui.visuals().weak_text_color(),
+            kind if kind.encoding().is_some() => ui.visuals().hyperlink_color,
+            _ => ui.visuals().text_color(),
+        };
+        // Use contiguous slices, including a leading BOM if the lexer skipped it.
+        let raw = &text[job.text.len()..token.span().end()];
+        if !raw.is_empty() {
+            job.append(raw, 0.0, egui::TextFormat::simple(font_id.clone(), color));
+        }
+    }
+    job
 }
 
 pub fn editor(ui: &mut egui::Ui, text: &mut String, language: &str) {
@@ -49,21 +88,49 @@ mod tests {
     fn language_tags_override_extensions_and_prose_stays_plain() {
         assert_eq!(language("example.RS", ["work"].into_iter()), "Rust");
         assert_eq!(language("example.rs", [" PY "].into_iter()), "Python");
-        assert_eq!(language("meeting notes", std::iter::empty()), "Plain text");
+        assert_eq!(
+            language("meeting notes.unknown", ["work"].into_iter()),
+            PLAIN
+        );
+        assert_eq!(language("index.js", std::iter::empty()), "JavaScript");
+        for tag in ["bash", "SH", " shell "] {
+            assert_eq!(
+                language("main.rs", [tag].into_iter()),
+                "Bourne Again Shell (bash)"
+            );
+        }
+        assert_eq!(
+            language("deploy.SH", std::iter::empty()),
+            "Bourne Again Shell (bash)"
+        );
     }
 
     #[test]
     fn highlighting_colors_tokens_without_rewriting_content() {
         let ctx = egui::Context::default();
-        let text = "fn main() {\n\tlet s = \"λ\"; // comment\n}\n";
+        let examples = [
+            ("main.rs", "fn main() {\n\tlet s = \"λ\"; // comment\n}\n"),
+            ("deploy.sh", "if true; then\n  echo \"$HOME\" # λ\nfi\n"),
+            ("Cargo.toml", "\u{feff}name = \"λ\" # comment\r\n"),
+        ];
         let _ = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let job = layout(ui, text, "Rust");
-                assert_eq!(job.text, text);
+                for (title, text) in examples {
+                    let job = layout(ui, text, language(title, std::iter::empty()));
+                    assert_eq!(job.text, text);
+                    assert!(
+                        job.sections
+                            .windows(2)
+                            .any(|pair| pair[0].format.color != pair[1].format.color),
+                        "{title}"
+                    );
+                }
+                let plain = layout(ui, examples[1].1, PLAIN);
                 assert!(
-                    job.sections
+                    plain
+                        .sections
                         .windows(2)
-                        .any(|pair| pair[0].format.color != pair[1].format.color)
+                        .all(|pair| pair[0].format.color == pair[1].format.color)
                 );
             });
         });

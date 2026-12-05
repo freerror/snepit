@@ -33,7 +33,7 @@ impl Field {
 
     fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
         ui.label(format!("Content · {language}"))
-            .on_hover_text("Highlighting uses a Rust, Python, C/C++, or TOML tag, or the title’s file extension.");
+            .on_hover_text("Highlighting uses a language tag (such as bash, python, or rust), then the title’s file extension.");
         if self.editable {
             super::code::editor(ui, &mut self.text, language);
         } else {
