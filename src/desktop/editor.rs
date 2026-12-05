@@ -31,6 +31,16 @@ impl Field {
         if focus && insert { response.request_focus(); }
     }
 
+    fn show_content(&mut self, ui: &mut egui::Ui, language: &str, insert: bool) {
+        ui.label(format!("Content · {language}"))
+            .on_hover_text("Highlighting uses a Rust, Python, C/C++, or TOML tag, or the title’s file extension.");
+        if self.editable {
+            super::code::editor(ui, &mut self.text, language, insert);
+        } else {
+            ui.weak("Read-only: stored line endings or control characters cannot be represented.");
+        }
+    }
+
     fn apply(&self, target: &mut String) {
         if self.editable { *target = self.text.replace('\n', self.ending); }
     }
@@ -121,7 +131,8 @@ impl Editor {
                 self.title.show(ui, "Title", self.insert, self.focus_title);
                 self.focus_title = false;
                 if matches!(self.original, Draft::Snippet(..)) {
-                    self.body.show(ui, "Content", self.insert, false);
+                    let language = super::code::language(&self.title.text, self.tags.text.split(','));
+                    self.body.show_content(ui, language, self.insert);
                     self.tags.show(ui, "Tags (comma-separated)", self.insert, false);
                 }
                 self.notes.show(ui, "Notes", self.insert, false);

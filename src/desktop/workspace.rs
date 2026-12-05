@@ -1,4 +1,4 @@
-use super::editor::{Action, Editor};
+use super::{editor::{Action, Editor}, rows};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key};
 use snepit::{PreparedHistory, Revision, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort, fuzzy}};
@@ -131,14 +131,14 @@ impl Workspace {
         }
         egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| {
             ui.heading("Contexts");
-            if ui.selectable_value(&mut self.filter.context, None, "All contexts").clicked() { self.sidebar_project = false; }
+            if rows::value(ui, &mut self.filter.context, None, "All contexts").clicked() { self.sidebar_project = false; }
             for (i, c) in self.vault.collection().contexts.iter().enumerate() {
-                if ui.selectable_value(&mut self.filter.context, Some(i), &c.name).clicked() { self.sidebar_project = false; }
+                if rows::value(ui, &mut self.filter.context, Some(i), &c.name).clicked() { self.sidebar_project = false; }
             }
             ui.separator();
             ui.heading("Projects");
             ui.add(egui::TextEdit::singleline(&mut self.projects).hint_text("Find project"));
-            if ui.selectable_value(&mut self.filter.project, None, "All projects").clicked() { self.sidebar_project = false; }
+            if rows::value(ui, &mut self.filter.project, None, "All projects").clicked() { self.sidebar_project = false; }
             if ui.button("+ Project here").clicked() { self.create(true); }
             if let Some(id) = self.filter.project && ui.button("Edit project").clicked() {
                 self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()), false);
@@ -146,7 +146,7 @@ impl Workspace {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let data = self.vault.collection();
                 for id in self.filter.projects(data, &self.projects) {
-                    if ui.selectable_value(&mut self.filter.project, Some(id), data.project_path(id)).clicked() { self.sidebar_project = true; }
+                    if rows::value(ui, &mut self.filter.project, Some(id), &data.project_path(id)).clicked() { self.sidebar_project = true; }
                 }
             });
         });
@@ -159,8 +159,12 @@ impl Workspace {
                     self.filter.project = None;
                     self.sidebar_project = false;
                 }
-                ui.selectable_value(&mut self.filter.sort, Sort::Name, "Name");
-                ui.selectable_value(&mut self.filter.sort, Sort::Recent, "Recent");
+                egui::ComboBox::from_label("Sort")
+                    .selected_text(match self.filter.sort { Sort::Name => "Name", Sort::Recent => "Recent" })
+                    .show_ui(ui, |ui| {
+                        rows::value(ui, &mut self.filter.sort, Sort::Name, "Name");
+                        rows::value(ui, &mut self.filter.sort, Sort::Recent, "Recent");
+                    });
             });
         });
         let ids = self.filter.snippets(self.vault.collection());
@@ -189,9 +193,13 @@ impl Workspace {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for id in ids {
                     let item = &self.vault.collection().snippets[&id];
-                    let row = ui.selectable_label(self.selected == Some(id), &item.title);
-                    if row.clicked() { self.selected = Some(id); self.sidebar_project = false; }
-                    ui.monospace(item.body.lines().next().unwrap_or("").chars().take(90).collect::<String>());
+                    let preview: String = item.body.lines().next().unwrap_or("").chars().take(90).collect();
+                    let language = super::code::language(&item.title, item.tags.iter().map(String::as_str));
+                    let preview = super::code::layout(ui, &preview, language);
+                    if rows::row(ui, self.selected == Some(id), &item.title, Some(preview)).clicked() {
+                        self.selected = Some(id);
+                        self.sidebar_project = false;
+                    }
                     ui.separator();
                 }
             });
@@ -205,7 +213,6 @@ impl Workspace {
         ui.label(item.project.map(|p| c.project_path(p)).unwrap_or_else(|| "Unfiled".into()));
         ui.label(format!("{} · {}", item.status.label(), item.tags.iter().cloned().collect::<Vec<_>>().join(", ")));
         if !item.notes.is_empty() { ui.label(&item.notes); }
-        ui.monospace(&item.body);
         if ui.button("Copy content (y)").clicked() { ui.ctx().copy_text(item.body.clone()); }
         if ui.button("Edit (e)").clicked() { self.edit(Draft::Snippet(Some(id), item.clone()), false); }
         let archived = self.vault.collection().snippets[&id].archived;
@@ -226,7 +233,8 @@ impl Workspace {
             for rev in revisions {
                 let hash = rev.hash();
                 let label = format!("{} · {}", rev.action, &hash[..8]);
-                if fuzzy(&self.history_query, &label) && ui.button(label).clicked() {
+                let selected = self.preview.as_ref().is_some_and(|(target, version, _)| *target == id && *version == hash);
+                if fuzzy(&self.history_query, &label) && rows::row(ui, selected, &label, None).clicked() {
                     self.preview = Some((id, hash, self.vault.version(rev)?.body));
                 }
             }

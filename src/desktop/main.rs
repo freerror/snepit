@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod code;
 mod editor;
+mod rows;
 mod workspace;
 
 use anyhow::{Context, Result, ensure};
@@ -65,10 +67,8 @@ impl Gate {
             ui.label("Offline snippet vault");
             ui.separator();
             ui.set_max_width(620.0);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.create, false, "Unlock existing");
-                ui.selectable_value(&mut self.create, true, "Create new vault");
-            });
+            rows::value(ui, &mut self.create, false, "Unlock existing");
+            rows::value(ui, &mut self.create, true, "Create new vault");
             ui.label("Vault directory");
             ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
             ui.label("Passphrase");
