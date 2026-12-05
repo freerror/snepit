@@ -3,6 +3,7 @@
 mod code;
 mod editor;
 mod history;
+mod menu;
 mod rows;
 mod workspace;
 
@@ -90,15 +91,18 @@ impl Gate {
     }
 }
 
-enum Desktop { Locked(Gate), Open(Box<Workspace>) }
+enum Screen { Locked(Gate), Open(Box<Workspace>) }
+
+struct Desktop { screen: Screen, menu: menu::Menu }
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        match self {
-            Self::Locked(gate) => if let Some(vault) = gate.show(ctx) {
-                *self = Self::Open(Box::new(Workspace::new(vault)));
+        self.menu.show(ctx);
+        match &mut self.screen {
+            Screen::Locked(gate) => if let Some(vault) = gate.show(ctx) {
+                self.screen = Screen::Open(Box::new(Workspace::new(vault)));
             },
-            Self::Open(app) => app.show(ctx),
+            Screen::Open(app) => app.show(ctx),
         }
     }
 }
@@ -116,7 +120,7 @@ fn main() -> eframe::Result<()> {
         }
         options
     };
-    let result = eframe::run_native("Snepit", options, Box::new(|_| Ok(Box::new(Desktop::Locked(Gate::default())))));
+    let result = eframe::run_native("Snepit", options, Box::new(|_| Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu: menu::Menu::default() }))));
     #[cfg(windows)]
     if let Err(error) = &result {
         use windows_sys::{core::w, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};

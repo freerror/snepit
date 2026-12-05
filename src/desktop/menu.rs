@@ -1,0 +1,140 @@
+use eframe::egui::{self, Button, Context, Event, Id, TextEdit, Theme, Ui, ViewportCommand};
+
+#[derive(Default)]
+pub struct Menu {
+    field: Option<Id>,
+    clipboard_focus: Option<Id>,
+    help: Option<Help>,
+}
+
+#[derive(Clone, Copy)]
+enum Help {
+    Shortcuts,
+    About,
+}
+
+impl Menu {
+    pub fn show(&mut self, ctx: &Context) {
+        if let Some(id) = self.clipboard_focus.take() {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        let bar_active = egui::TopBottomPanel::top("application menu")
+            .show(ctx, |ui| egui::menu::bar(ui, |ui| self.bar(ui)).inner)
+            .inner;
+        let help_active = self.help.is_some();
+        if let Some(help) = self.help {
+            let response = egui::Modal::new("help dialog".into()).show(ctx, |ui| {
+                match help {
+                    Help::Shortcuts => shortcuts(ui),
+                    Help::About => {
+                        ui.heading("About Snepit");
+                        ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
+                        ui.label("An offline, encrypted snippet vault with revision history.");
+                    }
+                }
+                ui.separator();
+                ui.button("Close (Esc)").clicked()
+            });
+            if response.inner || response.should_close() {
+                self.help = None;
+            }
+        }
+        if bar_active || help_active {
+            // Leave pointer and viewport events (especially close/park) alone. Esc
+            // dismissing a menu must not also park a draft or exit history.
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        Event::Key { .. }
+                            | Event::Text(_)
+                            | Event::Ime(_)
+                            | Event::Copy
+                            | Event::Cut
+                            | Event::Paste(_)
+                    )
+                })
+            });
+        }
+    }
+
+    fn bar(&mut self, ui: &mut Ui) -> bool {
+        let was_open = egui::menu::BarState::load(ui.ctx(), ui.id()).is_some();
+        if !was_open && ui.input(|i| i.pointer.any_pressed()) {
+            // Capture before the click on Edit takes focus from the field.
+            self.field = ui
+                .memory(|m| m.focused())
+                .filter(|_| ui.rect_contains_pointer(ui.min_rect()))
+                .filter(|&id| TextEdit::load_state(ui.ctx(), id).is_some());
+        }
+        ui.menu_button("File", |ui| {
+            ui.add_enabled(false, Button::new("Export vault…"))
+                .on_disabled_hover_text("Export is not yet available.");
+            ui.separator();
+            if ui.button("Exit").clicked() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                ui.close_menu();
+            }
+        });
+        ui.menu_button("Edit", |ui| self.clipboard(ui));
+        ui.menu_button("View", |ui| {
+            for (theme, label) in [(Theme::Dark, "Dark mode"), (Theme::Light, "Light mode")] {
+                if ui
+                    .selectable_label(ui.ctx().theme() == theme, label)
+                    .clicked()
+                {
+                    ui.ctx().set_theme(theme);
+                    ui.close_menu();
+                }
+            }
+        });
+        ui.menu_button("Help", |ui| {
+            for (page, label) in [
+                (Help::Shortcuts, "Shortcuts"),
+                (Help::About, "About Snepit"),
+            ] {
+                if ui.button(label).clicked() {
+                    self.help = Some(page);
+                    ui.close_menu();
+                }
+            }
+        });
+        was_open || egui::menu::BarState::load(ui.ctx(), ui.id()).is_some()
+    }
+
+    fn clipboard(&mut self, ui: &mut Ui) {
+        let selected = self
+            .field
+            .and_then(|id| TextEdit::load_state(ui.ctx(), id))
+            .and_then(|s| s.cursor.char_range())
+            .is_some_and(|r| r.primary.index != r.secondary.index);
+        for (enabled, label, command) in [
+            (selected, "Copy", ViewportCommand::RequestCopy),
+            (self.field.is_some(), "Paste", ViewportCommand::RequestPaste),
+        ] {
+            if ui.add_enabled(enabled, Button::new(label)).clicked()
+                && let Some(id) = self.field
+            {
+                // Let the original text widget handle the native event. This
+                // retains selection, password-copy protection and paste validation.
+                self.clipboard_focus = Some(id);
+                ui.ctx().send_viewport_cmd(command);
+                ui.close_menu();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "menu_tests.rs"]
+mod tests;
+
+fn shortcuts(ui: &mut Ui) {
+    ui.heading("Keyboard shortcuts");
+    ui.strong("Workspace");
+    ui.label("↑/k, ↓/j — Select snippet\na — Capture (add a child when a project row is selected)\ne or Enter — Edit snippet\ny — Copy snippet content\nShift+H — Focus revision history");
+    ui.strong("History");
+    ui.label("↑/k, ↓/j — Select revision\ngg / Shift+G — First / last revision\n/ — Find revision\nEnter or v — Preview · x — Compare\nShift+R — Restore with confirmation\nh or Esc — Leave history");
+    ui.strong("Editing");
+    ui.label("Tab / Shift+Tab — Next / previous field\nCtrl+C / Ctrl+V — Copy / paste\nCtrl+S — Save\nEsc — Return and park changes");
+}
