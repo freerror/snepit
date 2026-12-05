@@ -1,5 +1,7 @@
 //! Offline vault and application data, independent of a terminal or event loop.
 pub mod model;
+#[cfg(any(feature = "desktop", feature = "tui"))]
+pub mod revision_labels;
 pub mod query;
 mod store;
 pub use store::{HistoryJob, PreparedHistory, Revision, SnippetRecovery, Vault};

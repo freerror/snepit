@@ -2,6 +2,7 @@
 
 mod code;
 mod editor;
+mod history;
 mod rows;
 mod workspace;
 
