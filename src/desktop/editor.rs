@@ -16,26 +16,26 @@ impl Field {
         Self { text, ending, editable, multiline }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, name: &'static str, insert: bool, focus: bool) {
+    fn show(&mut self, ui: &mut egui::Ui, name: &'static str, focus: bool) {
         ui.label(name);
         if !self.editable {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
             return;
         }
         let widget = if self.multiline {
-            egui::TextEdit::multiline(&mut self.text).code_editor().desired_rows(5)
+            egui::TextEdit::multiline(&mut self.text).desired_rows(5)
         } else {
             egui::TextEdit::singleline(&mut self.text)
         };
-        let response = ui.add_enabled(insert, widget.id(egui::Id::new(name)).desired_width(f32::INFINITY));
-        if focus && insert { response.request_focus(); }
+        let response = ui.add(widget.id(egui::Id::new(name)).desired_width(f32::INFINITY));
+        if focus { response.request_focus(); }
     }
 
-    fn show_content(&mut self, ui: &mut egui::Ui, language: &str, insert: bool) {
+    fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
         ui.label(format!("Content · {language}"))
             .on_hover_text("Highlighting uses a Rust, Python, C/C++, or TOML tag, or the title’s file extension.");
         if self.editable {
-            super::code::editor(ui, &mut self.text, language, insert);
+            super::code::editor(ui, &mut self.text, language);
         } else {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
         }
@@ -58,13 +58,12 @@ pub struct Editor {
     body: Field,
     notes: Field,
     tags: Field,
-    insert: bool,
     focus_title: bool,
     rejected: bool,
 }
 
 impl Editor {
-    pub fn new(draft: Draft, insert: bool) -> Self {
+    pub fn new(draft: Draft) -> Self {
         let (title, notes, body, tags) = match &draft {
             Draft::Snippet(_, s) => (&s.title, &s.notes, s.body.as_str(), s.tags.iter().cloned().collect::<Vec<_>>().join(", ")),
             Draft::Project(_, p) => (&p.title, &p.notes, "", String::new()),
@@ -72,7 +71,7 @@ impl Editor {
         Self {
             title: Field::new(title, false), notes: Field::new(notes, true),
             body: Field::new(body, true), tags: Field::new(&tags, false),
-            original: draft, insert, focus_title: insert, rejected: false,
+            original: draft, focus_title: true, rejected: false,
         }
     }
 
@@ -101,12 +100,7 @@ impl Editor {
         ctx.input_mut(|i| {
             if i.consume_key(egui::Modifiers::CTRL, Key::S) { action = Some(Action::Save); }
             if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
-                if self.insert { self.insert = false; } else { action = Some(Action::Park); }
-            } else if !self.insert && i.consume_key(egui::Modifiers::NONE, Key::I) {
-                self.insert = true;
-                self.focus_title = true;
-                // The same keypress must not also insert a literal i.
-                i.events.retain(|e| !matches!(e, egui::Event::Text(s) if s == "i"));
+                action = Some(Action::Park);
             }
             i.events.retain_mut(|e| {
                 if let egui::Event::Paste(s) = e {
@@ -120,22 +114,20 @@ impl Editor {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading(if matches!(self.original, Draft::Snippet(..)) { "Snippet editor" } else { "Project editor" });
             ui.horizontal(|ui| {
-                if ui.selectable_label(self.insert, "Insert (i)").clicked() { self.insert = true; self.focus_title = true; }
                 if ui.button("Save (Ctrl+S)").clicked() { action = Some(Action::Save); }
-                if ui.button("Back / park changes").clicked() { action = Some(Action::Park); }
+                if ui.button("Back / park changes (Esc)").clicked() { action = Some(Action::Park); }
             });
-            ui.weak(if self.insert { "Insert mode · Esc leaves insert" } else { "Normal mode · i to edit · Esc to return" });
             if self.rejected { ui.label("Paste rejected: unsupported control character or multiline text in a single-line field."); }
             ui.separator();
             egui::ScrollArea::vertical().show(ui, |ui| {
-                self.title.show(ui, "Title", self.insert, self.focus_title);
+                self.title.show(ui, "Title", self.focus_title);
                 self.focus_title = false;
                 if matches!(self.original, Draft::Snippet(..)) {
                     let language = super::code::language(&self.title.text, self.tags.text.split(','));
-                    self.body.show_content(ui, language, self.insert);
-                    self.tags.show(ui, "Tags (comma-separated)", self.insert, false);
+                    self.body.show_content(ui, language);
+                    self.tags.show(ui, "Tags (comma-separated)", false);
                 }
-                self.notes.show(ui, "Notes", self.insert, false);
+                self.notes.show(ui, "Notes", false);
             });
         });
         action
@@ -148,7 +140,7 @@ mod tests {
     #[test]
     fn capture_form_accepts_a_title_but_rejects_multiline_title_paste() {
         let ctx = egui::Context::default();
-        let mut form = Editor::new(Draft::Snippet(None, Default::default()), true);
+        let mut form = Editor::new(Draft::Snippet(None, Default::default()));
         for events in [vec![], vec![egui::Event::Paste("Example".into())], vec![egui::Event::Paste("a\nb".into())]] {
             let input = egui::RawInput { events, ..Default::default() };
             let _ = ctx.run(input, |ctx| { form.show(ctx); });
@@ -156,6 +148,30 @@ mod tests {
         let Draft::Snippet(None, item) = form.updated() else { panic!("expected a capture form") };
         assert_eq!(item.title, "Example");
         assert!(form.rejected);
+    }
+
+    #[test]
+    fn existing_forms_accept_typing_and_keep_save_and_back_shortcuts() {
+        for draft in [Draft::Snippet(Some(1), Default::default()), Draft::Project(Some(2), Default::default())] {
+            let ctx = egui::Context::default();
+            let mut form = Editor::new(draft);
+            let mut frame = |events, modifiers| {
+                let mut action = None;
+                let _ = ctx.run(egui::RawInput { events, modifiers, ..Default::default() }, |ctx| { action = form.show(ctx); });
+                action
+            };
+            let key = |key, modifiers| egui::Event::Key { key, modifiers, physical_key: None, pressed: true, repeat: false };
+            let none = egui::Modifiers::NONE;
+            assert!(frame(vec![], none).is_none());
+            assert!(frame(vec![key(Key::I, none), egui::Event::Text("i".into())], none).is_none());
+            let ctrl = egui::Modifiers::CTRL;
+            assert!(matches!(frame(vec![key(Key::S, ctrl)], ctrl), Some(Action::Save)));
+            assert!(matches!(frame(vec![key(Key::Escape, none)], none), Some(Action::Park)));
+            match form.updated() {
+                Draft::Snippet(_, s) => assert_eq!(s.title, "i"),
+                Draft::Project(_, p) => assert_eq!(p.title, "i"),
+            }
+        }
     }
 
     #[test]

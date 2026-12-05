@@ -22,9 +22,9 @@ impl Workspace {
             sidebar_project: false, editor: None, discard: false, message: String::new(), history: History::default() }
     }
 
-    fn edit(&mut self, doc: Draft, new: bool) {
+    fn edit(&mut self, doc: Draft) {
         if self.vault.collection().draft.is_some() { self.message = "Resume or discard the parked draft first.".into(); return; }
-        self.editor = Some(Editor::new(doc, new));
+        self.editor = Some(Editor::new(doc));
         self.message.clear();
     }
 
@@ -39,7 +39,7 @@ impl Workspace {
             if let Some(c) = self.filter.context.and_then(|i| data.contexts.get(i)) { tags.extend(c.tags.iter().cloned()); }
             Draft::Snippet(None, Snippet { project: parent, tags, ..Default::default() })
         };
-        self.edit(doc, true);
+        self.edit(doc);
     }
 
     fn finish(&mut self, action: Action) -> Result<()> {
@@ -81,7 +81,7 @@ impl Workspace {
         if self.vault.collection().draft.is_some() {
             egui::TopBottomPanel::top("draft").show(ctx, |ui| { ui.horizontal(|ui| {
                 ui.label("Parked editor draft");
-                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(|d| Editor::new(d, false)); self.discard = false; }
+                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(Editor::new); self.discard = false; }
                 if !self.discard { if ui.button("Discard…").clicked() { self.discard = true; } }
                 else {
                     if ui.button("Confirm discard").clicked() {
@@ -104,7 +104,7 @@ impl Workspace {
             if rows::value(ui, &mut self.filter.project, None, "All projects").clicked() { self.sidebar_project = false; }
             if ui.button("+ Project here").clicked() { self.create(true); }
             if let Some(id) = self.filter.project && ui.button("Edit project").clicked() {
-                self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()), false);
+                self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
             }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let data = self.vault.collection();
@@ -176,7 +176,7 @@ impl Workspace {
             let index = ids.iter().position(|&x| x == id).unwrap();
             if key(Key::J) || key(Key::ArrowDown) { self.selected = ids.get(index + 1).copied().or(Some(id)); self.sidebar_project = false; }
             if key(Key::K) || key(Key::ArrowUp) { self.selected = Some(ids[index.saturating_sub(1)]); self.sidebar_project = false; }
-            if key(Key::E) || key(Key::Enter) { self.edit(Draft::Snippet(Some(id), self.vault.collection().snippets[&id].clone()), false); }
+            if key(Key::E) || key(Key::Enter) { self.edit(Draft::Snippet(Some(id), self.vault.collection().snippets[&id].clone())); }
             if key(Key::Y) { ctx.copy_text(self.vault.collection().snippets[&id].body.clone()); }
         }
     }
@@ -201,7 +201,7 @@ impl Workspace {
         ui.label(format!("{} · {}", item.status.label(), item.tags.iter().cloned().collect::<Vec<_>>().join(", ")));
         if !item.notes.is_empty() { ui.label(&item.notes); }
         if ui.button("Copy content (y)").clicked() { ui.ctx().copy_text(item.body.clone()); }
-        if ui.button("Edit (e)").clicked() { self.edit(Draft::Snippet(Some(id), item.clone()), false); }
+        if ui.button("Edit (e)").clicked() { self.edit(Draft::Snippet(Some(id), item.clone())); }
         let archived = self.vault.collection().snippets[&id].archived;
         if ui.button(if archived { "Restore from archive" } else { "Archive" }).clicked() {
             self.vault.update(|c| {

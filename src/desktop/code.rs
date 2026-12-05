@@ -24,17 +24,17 @@ pub fn layout(ui: &egui::Ui, text: &str, language: &str) -> LayoutJob {
     )
 }
 
-pub fn editor(ui: &mut egui::Ui, text: &mut String, language: &str, enabled: bool) {
+pub fn editor(ui: &mut egui::Ui, text: &mut String, language: &str) {
     let mut layouter = |ui: &egui::Ui, text: &str, width: f32| {
         let mut job = layout(ui, text, language);
         job.wrap.max_width = width;
         ui.fonts(|f| f.layout_job(job))
     };
-    ui.add_enabled(
-        enabled,
+    ui.add(
         egui::TextEdit::multiline(text)
             .id(egui::Id::new("Content"))
             .code_editor()
+            .lock_focus(false)
             .desired_rows(10)
             .desired_width(f32::INFINITY)
             .layouter(&mut layouter),
