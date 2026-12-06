@@ -173,10 +173,14 @@ fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
     assert_eq!(app.data().snippets[&id].body, "git log\ngit status");
     assert_eq!(app.vault.history(id)?[0].action, "Restored version");
 
-    press(&mut app, "rC");
+    let project = app.data().snippets[&id].project;
+    press(&mut app, "rn");
+    assert!(!app.data().snippets[&id].archived);
+    press(&mut app, "ryC");
     assert!(app.data().snippets[&id].archived);
     assert_eq!(app.snippet_id(), Some(id));
-    press(&mut app, "rC");
+    assert_eq!(app.data().snippets[&id].project, project);
+    press(&mut app, "ryC");
     press(&mut app, "Dn");
     assert!(app.data().snippets.contains_key(&id));
     drop(app);
@@ -275,7 +279,7 @@ fn switching_from_archived_project_clears_creation_scope() -> Result<()> {
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     create_project(&mut app, "Old project");
     let id = *app.data().projects.keys().next().unwrap();
-    press(&mut app, "hGrCwG");
+    press(&mut app, "hGryCwG");
     key(&mut app, K::Enter);
     assert!(app.filter.archived && app.data().projects[&id].archived);
     assert_eq!(app.filter.project, Some(id));
@@ -290,6 +294,30 @@ fn switching_from_archived_project_clears_creation_scope() -> Result<()> {
 }
 
 #[test]
+fn project_archive_confirmation_returns_to_unsaved_editor() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    #[cfg(windows)]
+    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_project(&mut app, "Tools");
+    let id = *app.data().projects.keys().next().unwrap();
+    app.edit_project(id, true)?;
+    press(&mut app, "i");
+    app.paste("unsaved notes");
+    key(&mut app, K::Esc);
+    press(&mut app, "rr");
+    assert!(matches!(&app.modal, Some(Modal::Confirm(question, _)) if question.contains("Tools")));
+    key(&mut app, K::Esc);
+    assert!(matches!(&app.modal, Some(Modal::Editor(_))));
+    assert!(!app.data().projects[&id].archived);
+    press(&mut app, "ry");
+    assert!(app.data().projects[&id].archived);
+    save(&mut app);
+    assert_eq!(app.data().projects[&id].notes, "unsaved notes");
+    Ok(())
+}
+
+#[test]
 fn archived_draft_destination_is_rejected_at_save() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
@@ -300,8 +328,8 @@ fn archived_draft_destination_is_rejected_at_save() -> Result<()> {
     press(&mut app, "aParked snippet");
     key(&mut app, K::Esc);
     key(&mut app, K::Esc);
-    app.archive_target(super::modal::Target::Project(id))?;
-    press(&mut app, "U");
+    app.request_archive(super::modal::Target::Project(id))?;
+    press(&mut app, "yU");
     app.key(KeyEvent::new(K::Char('s'), M::CONTROL));
     assert!(app.notice.contains("destination is archived"));
     assert!(app.modal.is_some() && app.data().draft.is_some());

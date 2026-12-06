@@ -43,6 +43,7 @@ pub struct App {
     pub copy_until: Option<std::time::Instant>,
     pub pointer: super::mouse::Pointer,
     pub modal: Option<Modal>,
+    suspended_modals: Vec<Modal>,
     pub notice: String,
     pub copied: Option<Snippet>,
     pub clipboard: Option<String>,
@@ -75,6 +76,7 @@ impl App {
             copy_until: None,
             pointer: Default::default(),
             modal: None,
+            suspended_modals: Vec::new(),
             notice: "w then a: add project  •  Alt+p shortcut".into(),
             copied: None,
             clipboard: None,
@@ -214,7 +216,14 @@ impl App {
         self.pointer.cancel();
         let result = if let Some(mut modal) = self.modal.take() {
             let result = modal.key(self, key);
-            if !matches!(result, Ok(true)) {
+            if matches!(result, Ok(true)) {
+                if self.modal.is_none() {
+                    self.modal = self.suspended_modals.pop();
+                }
+            } else if self.modal.is_some() {
+                // A still-open editor can ask for confirmation without losing its fields.
+                self.suspended_modals.push(modal);
+            } else {
                 self.modal = Some(modal);
             }
             result.map(|_| ())

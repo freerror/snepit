@@ -37,11 +37,39 @@ impl App {
     }
 
     pub fn archive(&mut self) -> Result<()> {
-        self.archive_target(self.target()?)
+        self.request_archive(self.target()?)
     }
 
-    pub fn archive_target(&mut self, target: Target) -> Result<()> {
-        let mut archived = false;
+    pub fn request_archive(&mut self, target: Target) -> Result<()> {
+        let (kind, name, archived) = match target {
+            Target::Project(id) => (
+                "project",
+                self.data().project_path(id),
+                self.data()
+                    .projects
+                    .get(&id)
+                    .context("Project is missing")?
+                    .archived,
+            ),
+            Target::Snippet(id) => {
+                let item = self
+                    .data()
+                    .snippets
+                    .get(&id)
+                    .context("Snippet is missing")?;
+                ("snippet", item.title.clone(), item.archived)
+            }
+        };
+        let verb = if archived { "Unarchive" } else { "Archive" };
+        let message = format!(
+            "{verb} {kind} ‘{}’? Its project path stays the same.",
+            crate::tui::line(&name)
+        );
+        self.modal = Some(Modal::Confirm(message, Confirm::Archive(target, !archived)));
+        Ok(())
+    }
+
+    fn set_archived(&mut self, target: Target, archived: bool) -> Result<()> {
         self.vault.update(|data| {
             let flag = match target {
                 Target::Project(id) => {
@@ -59,8 +87,7 @@ impl App {
                         .archived
                 }
             };
-            *flag = !*flag;
-            archived = *flag;
+            *flag = archived;
             Ok(())
         })?;
         if let Target::Project(id) = target
@@ -105,6 +132,7 @@ impl App {
                 self.vault.restore_body(revision)?;
                 self.after_save("Earlier content restored as a new revision");
             }
+            Confirm::Archive(target, archived) => self.set_archived(*target, *archived)?,
             Confirm::Delete(target) => self.delete(*target)?,
             Confirm::RecoverSnippet(plan) => {
                 let id = self.vault.apply_snippet_recovery(plan)?;

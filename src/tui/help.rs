@@ -7,7 +7,7 @@ NAVIGATE     Tab or h/l focus panes  •  j/k or ↑/↓ move  •  gg/G first/l
 CAPTURE      a adds a child project on a focused sidebar project row, or a snippet elsewhere.
              w then a (or Alt+p) adds a project under the active project, or at the root.
 MANAGE       e edit  •  n notes  •  v preview  •  s status  •  m/M move/reparent
-             r archive/unarchive (also in the project editor)  •  C archived view
+             r confirm archive/unarchive (also in the project editor)  •  C archived view
              D delete with confirmation (projects include all subprojects and snippets)
              R in Snippets lists deleted snippets; Enter then y recovers the selected one
              w then R lists deleted projects; Enter and y recover a project and its contents

@@ -20,7 +20,7 @@ fn recover_last_snippet_after_restart_without_reverting_workspace() -> Result<()
         item.tags.insert("work".into());
         Ok(())
     })?;
-    press(&mut app, "rC"); // Archive, show archived items, then delete.
+    press(&mut app, "ryC"); // Archive, show archived items, then delete.
     let expected = app.snippet().unwrap().clone();
     press(&mut app, "Dy");
     app.vault.update(|data| {

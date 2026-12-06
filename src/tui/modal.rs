@@ -156,6 +156,7 @@ impl Picker {
 }
 
 pub enum Confirm {
+    Archive(Target, bool),
     Delete(Target),
     Restore(Revision),
     RecoverProject(Id),

@@ -242,7 +242,7 @@ impl Editor {
             }
             K::Char('r') if key.modifiers.is_empty() => {
                 if let Document::Item(Draft::Project(Some(id), _)) = self.document {
-                    app.archive_target(super::modal::Target::Project(id))?;
+                    app.request_archive(super::modal::Target::Project(id))?;
                 }
             }
             _ => self.normal(app, key),

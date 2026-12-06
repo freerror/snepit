@@ -17,6 +17,7 @@ pub struct Workspace {
     editor: Option<Editor>,
     fill: Option<super::fill::Fill>,
     discard: bool,
+    pending_archive: Option<(Id, bool)>,
     message: String,
     history: History,
 }
@@ -24,7 +25,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            sidebar_project: false, editor: None, fill: None, discard: false, message: String::new(), history: History::default() }
+            sidebar_project: false, editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -175,6 +176,7 @@ impl Workspace {
             });
         });
         if !project_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids); }
+        if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
             Err(e) => self.message = format!("{e:#}"),
@@ -200,13 +202,13 @@ impl Workspace {
             if command(ui, "Copy content [y]", Modifiers::NONE, Key::Y) { self.copy_snippet(ui.ctx(), id); }
             if self.vault.collection().snippets[&id].expand_on_copy && ui.button("Fill, copy & save").clicked() { ui.close_menu(); self.copy_or_fill(ui.ctx(), id, true); }
             if command(ui, "Edit [e]", Modifiers::NONE, Key::E) { self.edit_snippet(id); }
-            if command(ui, archive, Modifiers::NONE, Key::R) { self.toggle_archive(id); }
+            if command(ui, archive, Modifiers::NONE, Key::R) { self.request_archive(id); }
         }).is_some()
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id]) {
         if self.selected.is_none() { self.history.focused = false; }
-        if ctx.wants_keyboard_input() || self.editor.is_some() || self.fill.is_some() || self.history.modal_open() { return; }
+        if ctx.wants_keyboard_input() || self.editor.is_some() || self.fill.is_some() || self.pending_archive.is_some() || self.history.modal_open() { return; }
         if self.selected.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H)) { self.history.focused = true; }
         let key = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
         if self.history.focused {
@@ -225,7 +227,7 @@ impl Workspace {
             if key(Key::K) || key(Key::ArrowUp) { self.selected = Some(ids[index.saturating_sub(1)]); self.sidebar_project = false; }
             if key(Key::E) || key(Key::Enter) { self.edit_snippet(id); }
             if key(Key::Y) { self.copy_snippet(ctx, id); }
-            if key(Key::R) { self.toggle_archive(id); }
+            if key(Key::R) { self.request_archive(id); }
         }
     }
 
@@ -279,11 +281,32 @@ impl Workspace {
         if !item.notes.is_empty() { ui.label(&item.notes); }
     }
 
-    fn toggle_archive(&mut self, id: Id) {
+    fn request_archive(&mut self, id: Id) {
+        self.pending_archive = Some((id, !self.vault.collection().snippets[&id].archived));
+        self.history.focused = false;
+    }
+
+    fn archive_dialog(&mut self, ctx: &egui::Context) {
+        let Some((id, archive)) = self.pending_archive else { return };
+        let action = if archive { "archive" } else { "unarchive" };
+        let response = egui::Modal::new("confirm snippet archive".into()).show(ctx, |ui| {
+            ui.heading(if archive { "Archive snippet?" } else { "Unarchive snippet?" });
+            ui.label(&self.vault.collection().snippets[&id].title);
+            ui.weak("The snippet stays in its project.");
+            ui.horizontal(|ui| {
+                let yes = ui.button(format!("Confirm {action} [y]")).clicked() || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Y));
+                let no = ui.button("Cancel [Esc]").clicked() || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::N));
+                (yes, no)
+            }).inner
+        });
+        let (yes, no) = response.inner;
+        if no || response.should_close() { self.pending_archive = None; return; }
+        if !yes { return; }
+        self.pending_archive = None;
         match self.vault.update(|c| {
             ensure!(!matches!(c.draft, Some(Draft::Snippet(Some(target), _)) if target == id), "Resume the affected draft first");
             let item = c.snippets.get_mut(&id).unwrap();
-            item.archived = !item.archived;
+            item.archived = archive;
             Ok(())
         }) {
             Ok(()) => self.history.invalidate(),

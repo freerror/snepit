@@ -325,6 +325,12 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     assert_ne!(app.selected, Some(target));
     click(&ctx, &mut app, "Second", Secondary);
     click(&ctx, &mut app, "Archive [r]", Primary);
+    assert!(!app.vault.collection().snippets[&target].archived);
+    click(&ctx, &mut app, "Cancel [Esc]", Primary);
+    assert!(!app.vault.collection().snippets[&target].archived);
+    click(&ctx, &mut app, "Second", Secondary);
+    click(&ctx, &mut app, "Archive [r]", Primary);
+    click(&ctx, &mut app, "Confirm archive [y]", Primary);
     assert!(app.vault.collection().snippets[&target].archived);
     app.filter.archived = true;
     let rev = app.vault.history(target)?.pop().unwrap();
@@ -334,6 +340,63 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     assert_eq!(app.vault.collection().snippets[&target].body, "current");
     click(&ctx, &mut app, "Restore (y)", Primary);
     assert_eq!(app.vault.collection().snippets[&target].body, "earlier");
+    Ok(())
+}
+
+#[test]
+fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    let (mut id, mut project) = (0, 0);
+    vault.update(|c| {
+        let root = c.add_project(Project {
+            title: "Tools".into(),
+            ..Default::default()
+        });
+        project = c.add_project(Project {
+            title: "Build".into(),
+            parent: Some(root),
+            ..Default::default()
+        });
+        id = c.add_snippet(Snippet {
+            title: "Example".into(),
+            project: Some(project),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    let key = |app: &mut Workspace, key| {
+        frame(
+            &ctx,
+            app,
+            vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    };
+    for archived in [false, true] {
+        app.filter.archived = archived;
+        let before = app.vault.history(id)?.len();
+        key(&mut app, Key::R);
+        key(&mut app, Key::R);
+        key(&mut app, Key::Escape);
+        assert!(app.pending_archive.is_none());
+        assert_eq!(app.vault.history(id)?.len(), before);
+        key(&mut app, Key::R);
+        key(&mut app, Key::Y);
+        let item = &app.vault.collection().snippets[&id];
+        assert_eq!(item.archived, !archived);
+        assert_eq!(item.project, Some(project));
+        assert_eq!(
+            app.vault.collection().project_path(project),
+            "Tools / Build"
+        );
+    }
     Ok(())
 }
 

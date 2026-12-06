@@ -163,7 +163,7 @@ pub fn command(ui: &mut Ui, label: &str, modifiers: egui::Modifiers, key: egui::
 fn shortcuts(ui: &mut Ui) {
     ui.heading("Keyboard shortcuts");
     ui.strong("Workspace");
-    ui.label("↑/k, ↓/j — Select snippet\na — Capture (add a child when a project row is selected)\ne — Edit selected project or snippet · Enter — Edit snippet\nAlt+P — New project under current project (root in All projects)\ny — Copy snippet (fill, preview & save if it has inputs) · r — Archive / unarchive snippet\nShift+H — Focus revision history");
+    ui.label("↑/k, ↓/j — Select snippet\na — Capture (add a child when a project row is selected)\ne — Edit selected project or snippet · Enter — Edit snippet\nAlt+P — New project under current project (root in All projects)\ny — Copy snippet (fill, preview & save if it has inputs) · r — Confirm archive / unarchive snippet\nShift+H — Focus revision history");
     ui.label("Right-click All projects to create a root project, or right-click a project to add a child or edit it.");
     ui.strong("History");
     ui.label("↑/k, ↓/j — Select revision\ngg / Shift+G — First / last revision\n/ — Find revision\nEnter or v — Preview · x — Compare\nShift+R — Restore with confirmation\nh or Esc — Leave history");
