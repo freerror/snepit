@@ -124,6 +124,158 @@ fn row_copy_uses_the_clicked_snippet_and_leaves_selection_alone() -> Result<()> 
     Ok(())
 }
 
+fn copied(out: &FullOutput) -> Option<&str> {
+    out.platform_output
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            egui::OutputCommand::CopyText(s) => Some(s.as_str()),
+            _ => None,
+        })
+}
+
+#[test]
+fn language_completion_filters_and_accepts_the_first_match() -> Result<()> {
+    let (_temp, vault) = vault_fixture()?;
+    let mut app = Workspace::new(vault);
+    app.create(false, None);
+    let ctx = Context::default();
+    click(&ctx, &mut app, "Auto", PointerButton::Primary);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![Event::Text("PoWeR".into())]);
+    let list = frame(&ctx, &mut app, vec![]);
+    let visible = |label: &str| {
+        list.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == label))
+    };
+    assert!(visible("PowerShell") && !visible("Python"));
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let Draft::Snippet(_, item) = app.editor.as_ref().unwrap().updated() else {
+        panic!()
+    };
+    assert_eq!(item.language.as_deref(), Some("PowerShell"));
+    Ok(())
+}
+
+fn begin_fill(ctx: &Context, app: &mut Workspace, body: &str, via_menu: bool) {
+    if via_menu {
+        click(ctx, app, body, PointerButton::Secondary);
+        click(ctx, app, "Copy content [y]", PointerButton::Primary);
+    } else {
+        frame(ctx, app, vec![]);
+        let out = frame(
+            ctx,
+            app,
+            vec![Event::Key {
+                key: Key::Y,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(copied(&out), None);
+    }
+}
+
+#[test]
+fn fill_previews_then_saves_and_copies_only_on_confirmation() -> Result<()> {
+    use PointerButton::Primary;
+    let (_temp, mut vault) = vault_fixture()?;
+    let body = r#"{% let who = input("Name", true) %}{{ who }} / {{ who }}"#;
+    let mut source = 0;
+    vault.update(|c| {
+        source = c.add_snippet(Snippet {
+            title: "Greeting".into(),
+            body: body.into(),
+            expand_on_copy: true,
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    for confirm in [false, true] {
+        begin_fill(&ctx, &mut app, body, confirm);
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, "Next", Primary); // required: stays on Name
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![Event::Text("A&B".into())]);
+        let out = click_nth(&ctx, &mut app, "Next", 0, Primary);
+        assert_eq!(copied(&out), None);
+        let preview = frame(&ctx, &mut app, vec![]);
+        assert!(
+            preview.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "A&B / A&B")
+            )
+        );
+        assert_eq!(app.vault.collection().snippets.len(), 1);
+        let out = click_nth(
+            &ctx,
+            &mut app,
+            if confirm { "Save & copy" } else { "Cancel" },
+            0,
+            Primary,
+        );
+        assert_eq!(copied(&out), confirm.then_some("A&B / A&B"));
+        assert!(app.fill.is_none());
+    }
+    let items = &app.vault.collection().snippets;
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[&source].body, body);
+    let result = &items[&app.selected.unwrap()];
+    let stamp = result.title.strip_prefix("Greeting — ").unwrap();
+    assert_eq!(stamp.len(), 15);
+    assert_eq!(&stamp[8..9], "T");
+    assert!(!result.expand_on_copy);
+    assert_eq!(result.body, "A&B / A&B");
+    Ok(())
+}
+
+#[test]
+fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    let (mut project, mut source) = (0, 0);
+    vault.update(|c| {
+        project = c.add_project(Project {
+            title: "Work".into(),
+            ..Default::default()
+        });
+        source = c.add_snippet(Snippet {
+            title: "Clock".into(),
+            body: "{{ now }}".into(),
+            expand_on_copy: true,
+            project: Some(project),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    app.copy_or_fill(&ctx, source, true);
+    app.vault.update(|c| {
+        c.projects.get_mut(&project).unwrap().archived = true;
+        Ok(())
+    })?;
+    let out = click_nth(&ctx, &mut app, "Save & copy", 0, PointerButton::Primary);
+    assert!(app.message.starts_with("Not copied:"));
+    assert_eq!(copied(&out), None);
+    assert_eq!(app.vault.collection().snippets.len(), 1);
+    assert!(app.fill.is_some());
+    Ok(())
+}
+
 #[test]
 fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     use PointerButton::{Primary, Secondary};

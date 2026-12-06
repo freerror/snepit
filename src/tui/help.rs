@@ -18,7 +18,8 @@ TEMPLATES    Find the snippet ID in Properties. In another snippet, toggle Templ
              Before {% include \"42\" %} after
              y or [Copy] expands nested includes; editors and previews show source.
              Revision copies use historical source and current referenced snippets.
-             Only text and numeric includes are supported. With Template off, copy is literal.
+             {{ now }} and {{ today }} use local time. {% let name = \"value\" %}{{ name }} inserts a local constant.
+             Templates with input(...) declarations need Desktop’s Fill, copy & save. With Template off, copy is literal.
              Missing IDs and cycles cancel the copy. P duplicates the original source.
 SEARCH       / search focused pane (projects, titles, properties + history)
              f search snippet body  •  # tags (all)  •  S status  •  o sort  •  Esc reset

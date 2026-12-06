@@ -55,12 +55,93 @@ fn invalid_references_are_atomic_errors() {
         ("prefix {% include \"3\" %}", "missing snippet 3"),
         ("prefix {% include \"/etc/passwd\" %}", "decimal"),
         ("prefix {% include", "Invalid template"),
-        ("prefix {{ user }}", "only literal text"),
-        ("{%- include \"1\" %}", "only literal text"),
+        ("prefix {{ user }}", "unknown name"),
+        ("{%- include \"1\" %}", "unsupported"),
     ] {
         let error = CopyMode::Template(1).render(&data, body).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
     }
+}
+
+#[test]
+fn one_clock_and_local_constants_across_includes() -> Result<()> {
+    let mut data = Collection::default();
+    data.snippets.insert(
+        2,
+        snippet(r#"{% let x = "child" %}{{ x }}|{{ now }}"#, true),
+    );
+    let root = r#"{% let x = "root" %}{{ now }}|{% include "2" %}|{{ x }}|{{ today }}"#;
+    let text = CopyMode::Template(1).render(&data, root)?;
+    let fields: Vec<_> = text.split('|').collect();
+    let stamp = fields[0];
+    assert_eq!(stamp.len(), 15);
+    assert_eq!(&stamp[8..9], "T");
+    let today = format!("{}-{}-{}", &stamp[..4], &stamp[6..8], &stamp[4..6]);
+    assert_eq!(fields, [stamp, "child", stamp, "root", &today]);
+    Ok(())
+}
+
+#[test]
+fn only_standalone_declarations_lose_their_line() -> Result<()> {
+    let data = Collection::default();
+    let decl = r#"{% let x = "v" %}"#;
+    for newline in ["\n", "\r\n"] {
+        let body = format!(
+            " \t{decl} {newline}\t{{% let a = input(\"A\", false) %}}{newline}{newline}  {{{{ x }}}} {{{{ a }}}}{newline}"
+        );
+        assert_eq!(
+            RenderPlan::prepare(&data, 1, &body)?.render(&["b".into()])?,
+            format!("{newline}  v b{newline}")
+        );
+        for (body, expected) in [
+            (format!("A {decl} {newline}B"), format!("A  {newline}B")),
+            (format!("A{newline}  {decl}  "), format!("A{newline}")),
+            (format!("  {decl} B"), "   B".into()),
+        ] {
+            assert_eq!(CopyMode::Template(1).render(&data, &body)?, expected);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inputs_are_ordered_deduplicated_and_literal() -> Result<()> {
+    let mut data = Collection::default();
+    let child = r#"{% let arg = input("Argument", true) %}{{ arg }}"#;
+    data.snippets.insert(2, snippet(child, true));
+    data.snippets.insert(3, snippet("{{ arg }}", true));
+    let body = r#"{% include "2" %}{% let opt = input("Extra", false) %}{% let flag = input("Flag", true, "-v") %} {{ opt }} {{ flag }} {% include "2" %}{% include "3" %}"#;
+    let plan = RenderPlan::prepare(&data, 1, body)?;
+    assert_eq!(
+        plan.inputs()
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>(),
+        ["arg", "opt", "flag"]
+    );
+    assert!(plan.render(&[]).is_err());
+    assert!(
+        plan.render(&[String::new(), String::new(), String::new()])
+            .is_err()
+    );
+    let value = "{{ today }} $x &\"";
+    assert_eq!(
+        plan.render(&[value.into(), String::new(), String::new()])?,
+        format!("{value}  -v {value}{value}")
+    );
+    assert!(
+        plan.render(&["x".repeat(BYTE_LIMIT / 2), String::new(), String::new()])
+            .is_err()
+    );
+    assert!(
+        RenderPlan::prepare(
+            &data,
+            1,
+            r#"{% include "2" %}{% let arg = input("Other", false) %}"#
+        )
+        .is_err()
+    );
+    Ok(())
 }
 
 #[test]

@@ -4,6 +4,8 @@ use egui_extras::syntax_highlighting::{CodeTheme, highlight};
 use std::sync::LazyLock;
 use syntect::parsing::SyntaxSet;
 
+mod powershell;
+
 pub const PLAIN: &str = "Plain Text";
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
 
@@ -13,7 +15,7 @@ pub static LANGUAGES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         .iter()
         .filter(|s| !s.hidden)
         .map(|s| s.name.as_str())
-        .chain([PLAIN, "TOML"])
+        .chain([PLAIN, "TOML", "PowerShell"])
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -36,6 +38,7 @@ pub fn effective_language<'a>(
     match choice {
         None => language(title, tags),
         Some("TOML") => "TOML",
+        Some("PowerShell") => "PowerShell",
         Some(name) => SYNTAXES
             .find_syntax_by_name(name)
             .map_or(PLAIN, |s| s.name.as_str()),
@@ -55,6 +58,12 @@ pub fn language<'a>(title: &'a str, tags: impl Iterator<Item = &'a str>) -> &'st
     tags.chain(title.rsplit_once('.').map(|(_, ext)| ext))
         .find_map(|hint| {
             let hint = hint.trim();
+            if ["powershell", "pwsh", "ps1", "psm1", "psd1"]
+                .iter()
+                .any(|s| hint.eq_ignore_ascii_case(s))
+            {
+                return Some("PowerShell");
+            }
             if hint.eq_ignore_ascii_case("toml") {
                 return Some("TOML");
             }
@@ -74,6 +83,9 @@ pub fn language<'a>(title: &'a str, tags: impl Iterator<Item = &'a str>) -> &'st
 }
 
 pub fn layout(ui: &egui::Ui, text: &str, language: &str) -> LayoutJob {
+    if language == "PowerShell" {
+        return powershell::layout(ui, text);
+    }
     if language == "TOML" {
         return toml_layout(ui, text);
     }
@@ -181,6 +193,7 @@ mod tests {
             ("main.rs", "fn main() {\n\tlet s = \"λ\"; // comment\n}\n"),
             ("deploy.sh", "if true; then\n  echo \"$HOME\" # λ\nfi\n"),
             ("Cargo.toml", "\u{feff}name = \"λ\" # comment\r\n"),
+            ("example.PS1", "$name = 'λ'\r\nGet-Item $name # comment\n"),
         ];
         let _ = ctx.run(Default::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {

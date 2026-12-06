@@ -60,6 +60,8 @@ pub struct Editor {
     notes: Field,
     tags: Field,
     language: Option<String>,
+    language_search: String,
+    searching: bool,
     expand_on_copy: bool,
     focus_title: Option<TitleFocus>,
     rejected: bool,
@@ -82,7 +84,7 @@ impl Editor {
             title: Field::new(title, false), notes: Field::new(notes, true),
             body: Field::new(body, true), tags: Field::new(&tags, false),
             expand_on_copy: matches!(&draft, Draft::Snippet(_, s) if s.expand_on_copy),
-            original: draft, language, focus_title: Some(TitleFocus::Cursor), rejected: false,
+            original: draft, language, language_search: String::new(), searching: false, focus_title: Some(TitleFocus::Cursor), rejected: false,
         }
     }
 
@@ -123,20 +125,34 @@ impl Editor {
     pub fn changed(&self) -> bool { self.updated() != self.original }
 
     fn snippet_options(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.expand_on_copy, "Template")
-            .on_hover_text("Expand {% include \"ID\" %} when copying this snippet. The saved content stays unchanged.");
         let label = ui.label("Language");
-        egui::ComboBox::from_id_salt("snippet-language")
+        let popup = egui::ComboBox::from_id_salt("snippet-language")
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .selected_text(self.language.as_deref().map_or("Auto", code::language_label))
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.language, None, "Auto")
-                    .on_hover_text("Detect the language from tags or the title’s file extension.");
-                for &name in code::LANGUAGES.iter() {
-                    if ui.selectable_label(self.language.as_deref() == Some(name), code::language_label(name)).clicked() {
-                        self.language = Some(name.to_owned());
+                let search = ui.add(egui::TextEdit::singleline(&mut self.language_search).hint_text("Find language…").desired_width(160.0));
+                if !self.searching { search.request_focus(); }
+                let query = self.language_search.trim().to_lowercase();
+                let mut enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let mut found = false;
+                for name in std::iter::once(None).chain(code::LANGUAGES.iter().copied().map(Some)) {
+                    let display = name.map_or("Auto", code::language_label);
+                    if !display.to_lowercase().contains(&query) { continue; }
+                    found = true;
+                    if ui.selectable_label(self.language.as_deref() == name, display).clicked() || std::mem::take(&mut enter) {
+                        self.language = name.map(str::to_owned);
+                        ui.memory_mut(|m| m.close_popup());
+                        break;
                     }
                 }
-            }).response.labelled_by(label.id);
+                if !found { ui.weak("No matching languages"); }
+            });
+        self.searching = popup.inner.is_some();
+        if !self.searching { self.language_search.clear(); }
+        popup.response.labelled_by(label.id);
+        ui.add(egui::Separator::default().vertical().spacing(4.0));
+        ui.checkbox(&mut self.expand_on_copy, "Template")
+            .on_hover_text("Expand the snippet when copying. See Help → Snippet templates for examples.");
     }
 
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Action> {

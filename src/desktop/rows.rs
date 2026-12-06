@@ -20,6 +20,22 @@ pub fn snippet(
     draw_row(ui, selected, title, Some(preview), Some(copy_icon))
 }
 
+fn row_heading(ui: &Ui, title: &str, width: f32, snippet: bool) -> std::sync::Arc<egui::Galley> {
+    let text: WidgetText = if snippet {
+        egui::RichText::new(title)
+            .size(TextStyle::Body.resolve(ui.style()).size + 2.0)
+            .into()
+    } else {
+        title.into()
+    };
+    text.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        width.max(1.0),
+        TextStyle::Body,
+    )
+}
+
 fn draw_row(
     ui: &mut Ui,
     selected: bool,
@@ -34,23 +50,29 @@ fn draw_row(
     } else {
         0.0
     };
-    let padding = ui.spacing().button_padding;
-    let layout = |text: WidgetText| {
-        text.into_galley(
-            ui,
-            Some(egui::TextWrapMode::Truncate),
-            (width - reserved - 2.0 * padding.x).max(1.0),
-            TextStyle::Body,
-        )
-    };
-    let heading = layout(title.into());
+    let mut padding = ui.spacing().button_padding;
+    if copy_icon.is_some() {
+        padding.x += 2.0;
+        padding.y += 3.0;
+    }
+    let heading = row_heading(ui, title, width - 2.0 * padding.x, copy_icon.is_some());
     let detail = preview.map(|job| ui.fonts(|f| f.layout_job(job)));
     const INSET: f32 = 3.0;
     const GAP: f32 = 2.0;
+    let frame_height = detail.as_ref().map_or(0.0, |g| {
+        let content_height = if copy_icon.is_some() {
+            g.size().y.max(icon_size)
+        } else {
+            g.size().y
+        };
+        content_height + 2.0 * INSET
+    });
     let text_height = heading.size().y
-        + detail
-            .as_ref()
-            .map_or(0.0, |g| GAP + g.size().y + 2.0 * INSET);
+        + if detail.is_some() {
+            GAP + frame_height
+        } else {
+            0.0
+        };
     let height = (text_height + 2.0 * padding.y).max(ui.spacing().interact_size.y);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     response.widget_info(|| {
@@ -63,9 +85,18 @@ fn draw_row(
     });
     // Paint the shared background behind the nested button, but keep its click independent.
     let background = ui.painter().add(egui::Shape::Noop);
+    let pos = egui::pos2(rect.left() + padding.x, rect.center().y - text_height / 2.0);
+    let top = pos + egui::vec2(0.0, heading.size().y + GAP);
+    let frame = egui::Rect::from_min_size(
+        top,
+        egui::vec2((width - 2.0 * padding.x).max(1.0), frame_height),
+    );
+    if detail.is_some() {
+        preview_surface(ui, frame);
+    }
     let copy = copy_icon.map(|icon| {
-        let center = egui::pos2(rect.right() - padding.x - icon_size / 2.0, rect.center().y);
-        let bounds = egui::Rect::from_center_size(center, egui::Vec2::splat(icon_size));
+        let corner = frame.right_top() + egui::vec2(-INSET - icon_size, INSET);
+        let bounds = egui::Rect::from_min_size(corner, egui::Vec2::splat(icon_size));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
         let button = child
             .add_sized(bounds.size(), egui::Button::new(icon).frame(false))
@@ -91,29 +122,10 @@ fn draw_row(
             ui.painter()
                 .rect_stroke(rect, 0, visuals.fg_stroke, egui::StrokeKind::Inside);
         }
-        let pos = egui::pos2(rect.left() + padding.x, rect.center().y - text_height / 2.0);
         if let Some(detail) = detail {
-            let top = pos + egui::vec2(0.0, heading.size().y + GAP);
-            let frame = egui::Rect::from_min_size(
-                top,
-                egui::vec2(
-                    (width - reserved - 2.0 * padding.x).max(1.0),
-                    detail.size().y + 2.0 * INSET,
-                ),
-            );
-            let fill = if ui.visuals().dark_mode {
-                ui.visuals().extreme_bg_color
-            } else {
-                ui.visuals().code_bg_color
-            };
-            ui.painter().rect(
-                frame,
-                3,
-                fill,
-                ui.visuals().widgets.noninteractive.bg_stroke,
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().with_clip_rect(frame.shrink(INSET)).galley(
+            let mut clip = frame.shrink(INSET);
+            clip.max.x -= reserved;
+            ui.painter().with_clip_rect(clip).galley(
                 top + egui::Vec2::splat(INSET),
                 detail,
                 visuals.text_color(),
@@ -122,6 +134,21 @@ fn draw_row(
         ui.painter().galley(pos, heading, visuals.text_color());
     }
     (response, copy.is_some_and(|r| r.clicked()))
+}
+
+fn preview_surface(ui: &Ui, frame: egui::Rect) {
+    let fill = if ui.visuals().dark_mode {
+        ui.visuals().extreme_bg_color
+    } else {
+        ui.visuals().code_bg_color
+    };
+    ui.painter().rect(
+        frame,
+        3,
+        fill,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
 }
 
 pub fn value<T: PartialEq>(ui: &mut Ui, current: &mut T, option: T, title: &str) -> Response {
@@ -180,7 +207,7 @@ mod tests {
             text.galley.size()
         );
         assert!(text.galley.size().y <= clip.height() + 0.1);
-        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == clip.expand(3.0) && r.stroke.width > 0.0)));
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.left_top() == clip.expand(3.0).left_top() && r.rect.contains_rect(clip) && r.stroke.width > 0.0)));
     }
 
     #[test]
@@ -213,7 +240,12 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Rect(r) if r.rect == clip.expand(3.0) => Some(r.fill),
+                    egui::Shape::Rect(r)
+                        if r.rect.left_top() == clip.expand(3.0).left_top()
+                            && r.rect.contains_rect(clip) =>
+                    {
+                        Some(r.fill)
+                    }
                     _ => None,
                 })
                 .unwrap();
@@ -271,6 +303,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(bounds.contains_rect(icon));
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.stroke.width > 0.0 && r.rect.contains_rect(icon) && (r.rect.right() - icon.right()) < 16.0 && (icon.top() - r.rect.top()) < 12.0)), "icon must be inside the top-right of the preview");
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == bounds && r.fill != egui::Color32::TRANSPARENT)));
             pointer = icon.center();
         }

@@ -1,7 +1,7 @@
 use super::{editor::{Action, Editor}, history::History, menu::command, rows};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
-use snepit::{template::CopyMode, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
+use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
 #[path = "workspace_tests.rs"]
@@ -18,6 +18,7 @@ pub struct Workspace {
     selected: Option<Id>,
     sidebar_project: bool,
     editor: Option<Editor>,
+    fill: Option<super::fill::Fill>,
     discard: bool,
     message: String,
     history: History,
@@ -26,7 +27,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            sidebar_project: false, editor: None, discard: false, message: String::new(), history: History::default() }
+            sidebar_project: false, editor: None, fill: None, discard: false, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -91,6 +92,17 @@ impl Workspace {
         egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
             ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
         });
+        if let Some(fill) = &mut self.fill {
+            match fill.show(ctx) {
+                super::fill::Action::Stay => {},
+                super::fill::Action::Cancel => { self.fill = None; self.message.clear(); },
+                super::fill::Action::Confirm => match fill.save(&mut self.vault, ctx) {
+                    Ok(id) => { self.selected = Some(id); self.history.invalidate(); self.fill = None; self.message = "Saved and copied the rendered snippet.".into(); },
+                    Err(e) => self.message = format!("Not copied: {e:#}"),
+                },
+            }
+            return;
+        }
         if let Some(editor) = &mut self.editor {
             let action = editor.show(ctx);
             let closing = ctx.input(|i| i.viewport().close_requested());
@@ -158,9 +170,10 @@ impl Workspace {
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for &id in &ids {
                     snippet_menu_open |= ui.push_id(id, |ui| self.snippet_row(ui, id)).inner;
-                    ui.separator();
+                    ui.add(egui::Separator::default().spacing(1.0));
                 }
             });
         });
@@ -187,6 +200,7 @@ impl Workspace {
         row.context_menu(|ui| {
             let archive = if self.vault.collection().snippets[&id].archived { "Restore from archive [r]" } else { "Archive [r]" };
             if command(ui, "Copy content [y]", Modifiers::NONE, Key::Y) { self.copy_snippet(ui.ctx(), id); }
+            if self.vault.collection().snippets[&id].expand_on_copy && ui.button("Fill, copy & save").clicked() { ui.close_menu(); self.copy_or_fill(ui.ctx(), id, true); }
             if command(ui, "Edit [e]", Modifiers::NONE, Key::E) { self.edit_snippet(id); }
             if command(ui, archive, Modifiers::NONE, Key::R) { self.toggle_archive(id); }
         }).is_some()
@@ -194,7 +208,7 @@ impl Workspace {
 
     fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id]) {
         if self.selected.is_none() { self.history.focused = false; }
-        if ctx.wants_keyboard_input() || self.editor.is_some() || self.history.modal_open() { return; }
+        if ctx.wants_keyboard_input() || self.editor.is_some() || self.fill.is_some() || self.history.modal_open() { return; }
         if self.selected.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H)) { self.history.focused = true; }
         let key = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
         if self.history.focused {
@@ -222,12 +236,27 @@ impl Workspace {
     }
 
     fn copy_snippet(&mut self, ctx: &egui::Context, id: Id) {
+        self.copy_or_fill(ctx, id, false);
+    }
+
+    fn copy_or_fill(&mut self, ctx: &egui::Context, id: Id, force_fill: bool) {
         let data = self.vault.collection();
         let item = &data.snippets[&id];
-        self.message = match CopyMode::for_snippet(id, item).render(data, &item.body) {
-            Ok(text) => { ctx.copy_text(text); format!("Copied {}.", item.title) }
-            Err(e) => e.to_string(),
-        };
+        let result = (|| -> Result<()> {
+            let text = if item.expand_on_copy {
+                let plan = RenderPlan::prepare(data, id, &item.body)?;
+                if force_fill || !plan.inputs().is_empty() {
+                    self.fill = Some(super::fill::Fill::new(data, id, plan)?);
+                    self.message.clear();
+                    return Ok(());
+                }
+                plan.render(&[])?
+            } else { item.body.clone() };
+            ctx.copy_text(text);
+            self.message = format!("Copied {}.", item.title);
+            Ok(())
+        })();
+        if let Err(e) = result { self.message = e.to_string(); }
     }
 
     fn properties_panel(&mut self, ui: &mut egui::Ui) {

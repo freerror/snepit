@@ -3,6 +3,7 @@
 mod code;
 mod editor;
 mod export;
+mod fill;
 mod history;
 mod menu;
 mod rows;

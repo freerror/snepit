@@ -1,0 +1,41 @@
+%YAML 1.2
+---
+name: PowerShell
+scope: source.powershell
+file_extensions: [ps1, psm1, psd1]
+contexts:
+  main:
+    - match: '<#'
+      push:
+        - meta_scope: comment.block.powershell
+        - match: '#>'
+          pop: true
+    - match: '#.*$'
+      scope: comment.line.number-sign.powershell
+    - match: "'"
+      push:
+        - meta_scope: string.quoted.single.powershell
+        - match: "''"
+          scope: constant.character.escape.powershell
+        - match: "'"
+          pop: true
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.powershell
+        - match: '`.'
+          scope: constant.character.escape.powershell
+        - include: variables
+        - match: '"'
+          pop: true
+    - include: variables
+    - match: '(?i)\b(begin|break|catch|class|continue|do|else|elseif|end|enum|exit|filter|finally|for|foreach|function|if|in|param|process|return|switch|throw|trap|try|until|while)\b'
+      scope: keyword.control.powershell
+    - match: '\b[A-Za-z]+-[A-Za-z][A-Za-z0-9]*\b'
+      scope: support.function.powershell
+    - match: '-[A-Za-z][A-Za-z0-9]*\b'
+      scope: variable.parameter.powershell
+    - match: '\b\d+(\.\d+)?\b'
+      scope: constant.numeric.powershell
+  variables:
+    - match: '\$(\{[^}]*\}|[\w:]+|[?^$])'
+      scope: variable.other.powershell

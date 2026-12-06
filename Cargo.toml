@@ -7,8 +7,8 @@ default-run = "snepit"
 
 [features]
 default = ["tui"]
-desktop = ["dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:time", "dep:toml_parser", "dep:wgpu"]
-tui = ["dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar", "dep:time"]
+desktop = ["dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
+tui = ["dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar"]
 
 [[bin]]
 name = "snepit"
@@ -35,11 +35,11 @@ rusqlite = { version = "0.43", default-features = false, features = ["libsqlite3
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = { version = "2", optional = true }
-syntect = { version = "5.3", default-features = false, features = ["default-syntaxes"], optional = true }
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "yaml-load"], optional = true }
 # Syntect's bundled syntax set does not include TOML.
 toml_parser = { version = "1.1", optional = true }
 tempfile = "3"
-time = { version = "0.3", features = ["formatting", "macros"], optional = true }
+time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
 zeroize = "1"
 
 # UCRT64 supplies libcrypto via pacman; retain vendored OpenSSL elsewhere.
