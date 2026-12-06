@@ -14,7 +14,7 @@ struct Screen {
 impl Screen {
     fn assert_preview_copy(&mut self, source: &str) {
         assert!(
-            matches!(&self.history.dialog, Some(Dialog::Content {body, language, ..}) if body == source && *language == "TOML")
+            matches!(&self.history.dialog, Some(Dialog::Content(viewer)) if viewer.body == source && viewer.language == "TOML")
         );
         let output = self.frame(Some((Modifiers::NONE, Key::Y)));
         assert!(
@@ -109,7 +109,7 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     screen.frame(Some((Modifiers::NONE, Key::Escape)));
     screen.frame(Some((Modifiers::NONE, Key::X)));
     assert!(
-        matches!(&screen.history.dialog, Some(Dialog::Content {body, ..}) if body.contains(&format!("-{source}+new")))
+        matches!(&screen.history.dialog, Some(Dialog::Content(viewer)) if viewer.body.contains(&format!("-{source}+new")))
     );
     screen.frame(None);
     screen.frame(Some((Modifiers::NONE, Key::Escape)));

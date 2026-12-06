@@ -1,4 +1,6 @@
 use super::{code, menu::command, rows};
+mod viewer;
+use viewer::Viewer;
 
 #[cfg(all(test, windows))]
 #[path = "history_tests.rs"]
@@ -45,16 +47,10 @@ pub struct History {
     query: String,
     pub focused: bool,
     dialog: Option<Dialog>,
-    copy_error: Option<String>,
 }
 
 enum Dialog {
-    Content {
-        title: String,
-        body: String,
-        language: &'static str,
-        copy: CopyMode,
-    },
+    Content(Viewer),
     Restore(Revision),
 }
 
@@ -218,37 +214,27 @@ impl History {
         }
         if let Some(action) = action {
             self.focused = true;
-            self.copy_error = None;
             self.dialog = Some(dialog(vault, id, &matches[self.cursor].1, action)?);
         }
         Ok(())
     }
 
     pub fn show_dialog(&mut self, ctx: &egui::Context, vault: &mut Vault) -> Result<bool> {
-        let Some(dialog) = &self.dialog else {
+        let Some(dialog) = &mut self.dialog else {
             return Ok(false);
         };
-        let response = egui::Modal::new("revision dialog".into()).show(ctx, |ui| {
-            match dialog {
-                Dialog::Content { title, body, language, copy } => {
-                    ui.set_width((ctx.screen_rect().width() * 0.75).min(900.0));
-                    ui.heading(title);
-                    egui::ScrollArea::both().max_height(ctx.screen_rect().height() * 0.65).show(ui, |ui| { ui.label(code::layout(ui, body, language)); });
-                    let target = super::feedback::Target::Revision;
-                    if ui.add(egui::Button::new("Copy (y)").selected(super::feedback::pressed(ctx, target))).clicked() || pressed(ctx, Modifiers::NONE, Key::Y) {
-                        self.copy_error = copy.render(vault.collection(), body).map(|text| super::feedback::copy(ctx, text, target)).err().map(|e| e.to_string());
-                    }
-                    if let Some(error) = &self.copy_error { ui.label(error); }
-                    (ui.button("Close (Esc)").clicked(), false)
-                }
-                Dialog::Restore(rev) => {
+        let modal = egui::Modal::new("revision dialog".into());
+        let response = match dialog {
+            Dialog::Content(viewer) => modal
+                .frame(egui::Frame::popup(&ctx.style()).inner_margin(0))
+                .show(ctx, |ui| (viewer.show(ui, vault), false)),
+            Dialog::Restore(rev) => modal.show(ctx, |ui| {
                     ui.heading("Restore snippet content?");
                     ui.label(format!("Restore the body from {} as a new revision? Other properties and later revisions are kept.", version_label(rev)));
                     let yes = ui.button("Restore (y)").clicked() || pressed(ctx, Modifiers::NONE, Key::Y);
                     (ui.button("Cancel (n/Esc)").clicked() || pressed(ctx, Modifiers::NONE, Key::N), yes)
-                }
-            }
-        });
+            }),
+        };
         let (close, yes) = response.inner;
         if yes && let Some(Dialog::Restore(rev)) = self.dialog.take() {
             vault.restore_body(&rev)?;
@@ -339,12 +325,15 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
     }
     let old = vault.version(revision)?;
     if matches!(action, Action::Preview) {
-        return Ok(Dialog::Content {
-            title: format!("{} · {}", old.title, version_label(revision)),
+        return Ok(Dialog::Content(Viewer {
+            caption: "Revision preview",
+            revision: version_label(revision),
             language: code::snippet_language(&old),
             copy: CopyMode::for_snippet(id, &old),
+            title: old.title,
             body: old.body,
-        });
+            error: None,
+        }));
     }
     let current = vault
         .collection()
@@ -359,10 +348,13 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
             .header("selected revision", "current content")
             .to_string()
     };
-    Ok(Dialog::Content {
-        title: "Compare content".into(),
+    Ok(Dialog::Content(Viewer {
+        caption: "Revision compared with current content",
+        title: old.title,
+        revision: version_label(revision),
         language: code::PLAIN,
         copy: CopyMode::Literal,
         body,
-    })
+        error: None,
+    }))
 }
