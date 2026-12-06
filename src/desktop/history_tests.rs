@@ -48,6 +48,68 @@ impl Screen {
 }
 
 #[test]
+fn overflowing_revisions_paint_the_idle_scroll_thumb_at_the_dialog_edge() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
+    let mut vault = Vault::init(
+        &temp.path().join("layout.git"),
+        "layout fixture passphrase".to_owned().into(),
+    )?;
+    let thumb = egui::Color32::from_rgb(23, 145, 79);
+    for (width, line) in [(640.0, "short".into()), (1440.0, "long line ".repeat(100))] {
+        let ctx = egui::Context::default();
+        ctx.style_mut(|style| {
+            style.animation_time = 0.0;
+            style.visuals.widgets.inactive.fg_stroke.color = thumb;
+            style.visuals.widgets.inactive.bg_fill = thumb;
+        });
+        let mut history = History {
+            dialog: Some(Dialog::Content(Viewer {
+                caption: "Revision preview",
+                title: "Example".into(),
+                revision: "01234567".into(),
+                body: (line + "\n").repeat(80),
+                language: code::PLAIN,
+                copy: CopyMode::Literal,
+                error: None,
+            })),
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut frame = || {
+            ctx.run(input.clone(), |ctx| {
+                history.show_dialog(ctx, &mut vault).unwrap();
+            })
+        };
+        frame(); // Measure and center the modal.
+        frame(); // Reserve space for the required axes.
+        let output = frame();
+        let modal = ctx.memory(|m| m.area_rect("revision dialog").unwrap());
+        let painted = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == thumb && r.rect.height() > r.rect.width() => {
+                    Some(r.rect.intersect(shape.clip_rect))
+                }
+                _ => None,
+            })
+            .expect("vertical thumb should be visible without hovering");
+        assert!(
+            (modal.right() - painted.right()).abs() < 0.5,
+            "dialog: {modal:?}, thumb: {painted:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> {
     let temp = tempfile::tempdir()?;
     windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;

@@ -226,7 +226,7 @@ impl History {
         let modal = egui::Modal::new("revision dialog".into());
         let response = match dialog {
             Dialog::Content(viewer) => modal
-                .frame(egui::Frame::popup(&ctx.style()).inner_margin(0))
+                .frame(egui::Frame::popup(&ctx.style()).inner_margin(0).stroke(egui::Stroke::NONE))
                 .show(ctx, |ui| (viewer.show(ui, vault), false)),
             Dialog::Restore(rev) => modal.show(ctx, |ui| {
                     ui.heading("Restore snippet content?");

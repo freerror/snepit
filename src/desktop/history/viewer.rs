@@ -61,7 +61,13 @@ fn source(ui: &mut Ui, body: &str, language: &str, max_height: f32) -> egui::Res
     Frame::NONE
         .fill(ui.visuals().extreme_bg_color)
         .show(ui, |ui| {
-            ui.spacing_mut().scroll.bar_outer_margin = 0.0;
+            // Reserve a visible rail only on axes that overflow; leave neither
+            // a gutter beside the rail nor a floating thumb over the source.
+            ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                bar_inner_margin: 0.0,
+                foreground_color: true,
+                ..egui::style::ScrollStyle::solid()
+            };
             egui::ScrollArea::both()
                 .auto_shrink([false, true])
                 .max_height(max_height)
