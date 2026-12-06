@@ -17,6 +17,7 @@ CLIPBOARD    Click [Copy] or press y for the selected snippet body or open previ
 TEMPLATES    Find the snippet ID in Properties. In another snippet, toggle Template with Ctrl+t and write:
              Before {% include \"42\" %} after
              y or [Copy] expands nested includes; editors and previews show source.
+             Copy skips {{ tab() }} and {{ enter() }}. Windows desktop Shift+T presses those keys instead.
              Revision copies use historical source and current referenced snippets.
              {{ now }} and {{ today }} use local time. {% let name = \"value\" %}{{ name }} inserts a local constant.
              From the list, y or [Copy] prompts for named inputs. F opens Fill, copy & save for any template.

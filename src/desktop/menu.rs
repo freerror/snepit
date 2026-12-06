@@ -56,6 +56,7 @@ impl Menu {
                         ui.label("Find the snippet ID in Properties. In the snippet that will include it, check “Template” and use the ID like this:");
                         ui.monospace("Before {% include \"42\" %} after");
                         ui.label("Copy content (y) expands includes, including nested templates. The editor and previews show the saved source. Copying a revision uses that version’s source with today’s referenced snippets.");
+                        ui.label("Use {{ tab() }} to move to the next field or {{ enter() }} to submit. Windows Shift+T presses and releases each key; copying or saving the rendered text omits these actions. Ordinary tabs and line breaks are preserved.");
                         ui.label("Use {{ now }} or {{ today }} for the local timestamp (YYYYddmmTHHMMSS) or date (YYYY-MM-DD). A declaration on its own line adds no blank line. Declare a local constant before use: {% let name = \"value\" %}{{ name }}. With Template off, copy is literal.");
                         ui.monospace(r#"{% let author = input("Author", true) %}git log --author="{{ author }}""#);
                         ui.label("Press y or click the copy icon to fill templates with inputs. input(label, required[, default]) asks once per name; matching declarations in includes share the answer. Blank uses the default, or is empty for optional inputs. Values are literal: supply your own shell quoting. Confirm the preview and title to save a new non-template snippet and copy its body. Cancel changes nothing.");
@@ -187,6 +188,8 @@ fn shortcuts(ui: &mut Ui) {
     ui.heading("Keyboard shortcuts");
     ui.strong("Workspace");
     ui.label("↑/k, ↓/j — Select snippet\na — Capture (add a child when a project row is selected)\ne — Edit selected project or snippet · Enter — Edit snippet\nAlt+P — New project under current project (root in All projects)\ny — Copy snippet (fill, preview & save if it has inputs) · r — Confirm archive / unarchive snippet\nShift+H — Focus revision history");
+    #[cfg(windows)]
+    ui.label("Shift+T — Type the resolved snippet in the previous window. Enter confirms; the global shortcut stops typing.");
     ui.label("Right-click All projects to create a root project, or right-click a project to add a child or edit it.");
     ui.strong("History");
     ui.label("↑/k, ↓/j — Select revision\ngg / Shift+G — First / last revision\n/ — Find revision\nEnter or v — Preview · x — Compare\nShift+R — Restore with confirmation\nh or Esc — Leave history");

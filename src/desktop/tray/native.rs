@@ -22,7 +22,9 @@ use windows_sys::{
 #[path = "native_tests.rs"]
 mod tests;
 
-use super::Shortcut;
+mod foreground;
+mod typing_timer;
+use super::{Shortcut, typing::Target};
 const CALLBACK: u32 = WM_APP + 41;
 const SUBCLASS: usize = 0x534E;
 const HOTKEY: i32 = 0x534E;
@@ -36,6 +38,8 @@ pub(super) struct Window {
     pub recording: Cell<bool>,
     pub captured: Cell<Option<(u32, u32)>>,
     binding: Cell<Option<i32>>,
+    foreground: Rc<foreground::Foreground>,
+    typist: typing_timer::Typist,
 }
 
 impl Window {
@@ -50,6 +54,8 @@ impl Window {
             recording: false.into(),
             captured: None.into(),
             binding: None.into(),
+            foreground: foreground::Foreground::install(),
+            typist: Default::default(),
         });
         // The subclass owns one strong reference until WM_NCDESTROY. No Rust borrow
         // is held across calls which may synchronously reenter the window procedure.
@@ -98,11 +104,17 @@ impl Window {
             .set(unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0);
     }
 
+    pub fn typing_notice(&self) -> Option<String> {
+        self.typist.notice.take()
+    }
+
     pub fn has_icon(&self) -> bool {
         self.icon.get()
     }
 
     fn show(&self) {
+        self.stop_typing("Typing cancelled.".into());
+        self.foreground.observe(unsafe { GetForegroundWindow() });
         self.search.set(true);
         unsafe {
             if IsIconic(self.hwnd) != 0 {
@@ -220,6 +232,12 @@ unsafe extern "system" fn dispatch(
                 state.ctx.request_repaint();
             }
         }
+        WM_ACTIVATE if wp as u16 != WA_INACTIVE as u16 => {
+            // Useful when supplied, but Windows can pass NULL for an app switch.
+            state.foreground.observe(lp as HWND);
+            return unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
+        }
+        WM_TIMER if wp == typing_timer::TIMER => state.tick(),
         CALLBACK if wp == 1 && lp as u32 == WM_LBUTTONUP => state.show(),
         WM_SIZE if wp == SIZE_MINIMIZED as usize && state.has_icon() => {
             let result = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
@@ -229,6 +247,7 @@ unsafe extern "system" fn dispatch(
             return result;
         }
         WM_NCDESTROY => unsafe {
+            state.stop_typing("Typing cancelled.".into());
             Shell_NotifyIconW(NIM_DELETE, &state.icon_data());
             if let Some(id) = state.binding.take() {
                 UnregisterHotKey(hwnd, id);

@@ -1,4 +1,5 @@
 use super::{editor::{Action, Editor}, history::History, menu::command, rows};
+use super::fill::Output;
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
 use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
@@ -19,13 +20,15 @@ pub struct Workspace {
     fill: Option<super::fill::Fill>,
     discard: bool,
     pending_archive: Option<(Id, bool)>,
-    message: String,
+    pub(super) message: String,
+    #[cfg(windows)]
+    pub(super) type_request: Option<String>,
     history: History,
 }
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
+        Self { #[cfg(windows)] type_request: None, vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
             sidebar_project: false, focus_title: false, editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
     }
 
@@ -90,21 +93,33 @@ impl Workspace {
         }).is_some()
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
-            ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
-        });
+    fn show_fill(&mut self, ctx: &egui::Context) -> bool {
         if let Some(fill) = &mut self.fill {
             match fill.show(ctx) {
                 super::fill::Action::Stay => {},
                 super::fill::Action::Cancel => { self.fill = None; self.message.clear(); },
-                super::fill::Action::Confirm => match fill.save(&mut self.vault, ctx) {
-                    Ok(id) => { self.selected = Some(id); self.history.invalidate(); self.fill = None; self.message = "Saved and copied the rendered snippet.".into(); },
-                    Err(e) => self.message = format!("Not copied: {e:#}"),
+                super::fill::Action::Confirm => match fill.save(&mut self.vault) {
+                    Ok((id, body)) => {
+                        let output = fill.output;
+                        self.fill = None;
+                        self.selected = Some(id);
+                        self.history.invalidate();
+                        self.message = "Saved and copied the rendered snippet.".into();
+                        self.deliver(ctx, id, body, output);
+                    },
+                    Err(e) => self.message = format!("Not saved: {e:#}"),
                 },
             }
-            return;
+            return true;
         }
+        false
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
+            ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
+        });
+        if self.show_fill(ctx) { return; }
         if let Some(editor) = &mut self.editor {
             let action = editor.show(ctx);
             let closing = ctx.input(|i| i.viewport().close_requested());
@@ -208,7 +223,9 @@ impl Workspace {
         row.context_menu(|ui| {
             let archive = if self.vault.collection().snippets[&id].archived { "Restore from archive [r]" } else { "Archive [r]" };
             if command(ui, "Copy content [y]", Modifiers::NONE, Key::Y) { self.copy_snippet(ui.ctx(), id); }
-            if self.vault.collection().snippets[&id].expand_on_copy && ui.button("Fill, copy & save").clicked() { ui.close_menu(); self.copy_or_fill(ui.ctx(), id, true); }
+            if self.vault.collection().snippets[&id].expand_on_copy && ui.button("Fill, copy & save").clicked() { ui.close_menu(); self.resolve(ui.ctx(), id, Output::ReviewAndCopy); }
+            #[cfg(windows)]
+            if command(ui, "Type in previous window [Shift+T]", Modifiers::SHIFT, Key::T) { self.resolve(ui.ctx(), id, Output::Type); }
             if command(ui, "Edit [e]", Modifiers::NONE, Key::E) { self.edit_snippet(id); }
             if command(ui, archive, Modifiers::NONE, Key::R) { self.request_archive(id); }
         }).is_some()
@@ -235,6 +252,8 @@ impl Workspace {
             if key(Key::K) || key(Key::ArrowUp) { self.selected = Some(ids[index.saturating_sub(1)]); self.sidebar_project = false; }
             if key(Key::E) || key(Key::Enter) { self.edit_snippet(id); }
             if key(Key::Y) { self.copy_snippet(ctx, id); }
+            #[cfg(windows)]
+            if ctx.input_mut(|i| i.modifiers == Modifiers::SHIFT && i.consume_key(Modifiers::SHIFT, Key::T)) { self.resolve(ctx, id, Output::Type); }
             if key(Key::R) { self.request_archive(id); }
         }
     }
@@ -244,24 +263,36 @@ impl Workspace {
     }
 
     fn copy_snippet(&mut self, ctx: &egui::Context, id: Id) {
-        self.copy_or_fill(ctx, id, false);
+        self.resolve(ctx, id, Output::Copy);
     }
 
-    fn copy_or_fill(&mut self, ctx: &egui::Context, id: Id, force_fill: bool) {
-        let data = self.vault.collection();
-        let item = &data.snippets[&id];
+    fn deliver(&mut self, ctx: &egui::Context, id: Id, text: String, output: Output) {
+        match output {
+            #[cfg(windows)]
+            Output::Type => { self.type_request = Some(text); self.message.clear(); ctx.request_repaint(); }
+            Output::Copy | Output::ReviewAndCopy => super::feedback::copy(ctx, text, super::feedback::Target::Row(id)),
+        }
+    }
+
+    fn resolve(&mut self, ctx: &egui::Context, id: Id, output: Output) {
         let result = (|| -> Result<()> {
+            let data = self.vault.collection();
+            let item = &data.snippets[&id];
             let text = if item.expand_on_copy {
                 let plan = RenderPlan::prepare(data, id, &item.body)?;
-                if force_fill || !plan.inputs().is_empty() {
-                    self.fill = Some(super::fill::Fill::new(data, id, plan)?);
+                if output == Output::ReviewAndCopy || !plan.inputs().is_empty() {
+                    self.fill = Some(super::fill::Fill::new(data, id, plan, output)?);
                     self.message.clear();
                     return Ok(());
                 }
-                plan.render(&[])?
+                match output {
+                    #[cfg(windows)]
+                    Output::Type => plan.render_for_typing(&[])?,
+                    _ => plan.render(&[])?,
+                }
             } else { item.body.clone() };
-            super::feedback::copy(ctx, text, super::feedback::Target::Row(id));
             self.message = format!("Copied {}.", item.title);
+            self.deliver(ctx, id, text, output);
             Ok(())
         })();
         if let Err(e) = result { self.message = e.to_string(); }

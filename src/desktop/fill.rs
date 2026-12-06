@@ -9,9 +9,18 @@ use snepit::{
 /// Transient UI only. Nothing is parked in the vault while collecting answers.
 pub struct Fill {
     session: FillSession,
+    pub output: Output,
     field: String,
     focus: bool,
     error: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Copy,
+    ReviewAndCopy,
+    #[cfg(windows)]
+    Type,
 }
 
 pub enum Action {
@@ -20,10 +29,16 @@ pub enum Action {
     Confirm,
 }
 
+/// A held Enter from the preceding prompt must not confirm a new preview or destination.
+pub fn fresh_enter(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())))
+}
+
 impl Fill {
-    pub fn new(data: &Collection, source: Id, plan: RenderPlan) -> Result<Self> {
+    pub fn new(data: &Collection, source: Id, plan: RenderPlan, output: Output) -> Result<Self> {
         Ok(Self {
             session: FillSession::new(data, source, plan)?,
+            output,
             field: String::new(),
             focus: true,
             error: String::new(),
@@ -43,7 +58,7 @@ impl Fill {
         }
         // Read before the title/answer field consumes Enter. A held key must not
         // advance the last input and immediately confirm the new preview.
-        let enter = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())));
+        let enter = fresh_enter(ctx);
         egui::CentralPanel::default()
             .show(ctx, |ui| {
                 ui.add_space(12.0);
@@ -62,7 +77,11 @@ impl Fill {
                 ui.horizontal(|ui| {
                     let enabled = !review || !self.session.title.trim().is_empty();
                     let label = if review {
-                        "Save & copy [Enter]"
+                        match self.output {
+                            #[cfg(windows)]
+                            Output::Type => "Save & continue to typing [Enter]",
+                            _ => "Save & copy [Enter]",
+                        }
                     } else {
                         "Next [Enter]"
                     };
@@ -143,10 +162,17 @@ impl Fill {
         }
     }
 
-    pub fn save(&self, vault: &mut Vault, ctx: &egui::Context) -> Result<Id> {
+    pub fn save(&self, vault: &mut Vault) -> Result<(Id, String)> {
+        let body = match self.output {
+            #[cfg(windows)]
+            Output::Type => self.session.typing_text()?,
+            _ => self
+                .session
+                .preview()
+                .ok_or_else(|| anyhow::anyhow!("Preview the result before saving"))?
+                .to_owned(),
+        };
         let id = self.session.save(vault)?;
-        let body = self.session.preview().unwrap().to_owned();
-        super::feedback::copy(ctx, body, super::feedback::Target::Row(id));
-        Ok(id)
+        Ok((id, body))
     }
 }

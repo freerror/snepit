@@ -1,5 +1,6 @@
 mod native;
 mod shortcut;
+mod typing;
 use shortcut::Shortcut;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,7 @@ pub struct Tray {
     path: Option<PathBuf>,
     active: Option<Shortcut>,
     candidate: Option<Shortcut>,
+    confirmation: Option<typing::Job>,
     error: String,
 }
 
@@ -69,6 +71,51 @@ impl Tray {
 
     pub fn take_search_request(&self) -> bool {
         self.window.as_ref().is_some_and(|w| w.search.take())
+    }
+
+    /// Own the frame while confirming: Enter must not also edit a row or activate a menu.
+    pub fn typing_dialog(&mut self, ctx: &egui::Context, app: &mut super::Workspace) -> bool {
+        if let Some(message) = self.window.as_ref().and_then(|w| w.typing_notice()) {
+            app.message = message;
+        }
+        if self.window.as_ref().is_some_and(|w| w.is_typing()) {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| ui.label("Release Enter to begin typing."));
+            return true;
+        }
+        let request = app.type_request.take();
+        let opening = request.is_some();
+        if let Some(text) = request {
+            match self
+                .window
+                .as_ref()
+                .context("Native typing unavailable")
+                .and_then(|w| w.prepare(&text))
+            {
+                Ok(job) => self.confirmation = Some(job),
+                Err(e) => {
+                    app.message = format!("Not typed: {e}");
+                    return false;
+                }
+            }
+        }
+        let Some(job) = &self.confirmation else {
+            return false;
+        };
+        match typing::confirm(ctx, &job.title, self.active, opening) {
+            Some(false) => {
+                self.confirmation = None;
+                app.message = "Typing cancelled.".into();
+            }
+            Some(true) => {
+                let job = self.confirmation.take().unwrap();
+                if let Err(e) = self.window.as_ref().unwrap().start(job) {
+                    app.message = e.to_string();
+                }
+            }
+            None => (),
+        }
+        true
     }
 
     pub fn menu(&mut self, ui: &mut egui::Ui) {

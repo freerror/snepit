@@ -265,6 +265,57 @@ fn fill_previews_then_saves_and_copies_only_on_confirmation() -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn shift_t_resolves_inputs_without_touching_the_clipboard() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    vault.update(|c| {
+        c.add_snippet(Snippet {
+            title: "Greeting".into(),
+            expand_on_copy: true,
+            body: r#"{% let name = input("Name", true, "Sam") %}Hello{{ tab() }} {{ name }}!{{ enter() }}"#.into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    frame(&ctx, &mut app, vec![]);
+    let shift_t = Event::Key {
+        key: Key::T,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    };
+    let out = ctx.run(
+        RawInput {
+            events: vec![shift_t],
+            modifiers: Modifiers::SHIFT,
+            ..Default::default()
+        },
+        |ctx| app.show(ctx),
+    );
+    assert_eq!(copied(&out), None);
+    assert!(app.fill.is_some() && app.type_request.is_none());
+    click(&ctx, &mut app, "Next [Enter]", PointerButton::Primary);
+    let out = click_nth(
+        &ctx,
+        &mut app,
+        "Save & continue to typing [Enter]",
+        0,
+        PointerButton::Primary,
+    );
+    assert_eq!(copied(&out), None);
+    assert_eq!(app.type_request.as_deref(), Some("Hello\t Sam!\r\n"));
+    assert_eq!(
+        app.vault.collection().snippets[&app.selected.unwrap()].body,
+        "Hello Sam!"
+    );
+    assert_eq!(app.vault.collection().snippets.len(), 2);
+    Ok(())
+}
+
 #[test]
 fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
@@ -285,7 +336,7 @@ fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
-    app.copy_or_fill(&ctx, source, true);
+    app.resolve(&ctx, source, Output::ReviewAndCopy);
     app.vault.update(|c| {
         c.projects.get_mut(&project).unwrap().archived = true;
         Ok(())
@@ -297,7 +348,7 @@ fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
         0,
         PointerButton::Primary,
     );
-    assert!(app.message.starts_with("Not copied:"));
+    assert!(app.message.starts_with("Not saved:"));
     assert_eq!(copied(&out), None);
     assert_eq!(app.vault.collection().snippets.len(), 1);
     assert!(app.fill.is_some());

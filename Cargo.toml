@@ -7,7 +7,7 @@ default-run = "snepit"
 
 [features]
 default = ["tui"]
-desktop = ["dep:rfd", "dep:raw-window-handle", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_LibraryLoader", "dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
+desktop = ["dep:rfd", "dep:raw-window-handle", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_LibraryLoader", "dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
 tui = ["dep:known-folders", "dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar"]
 
 [[bin]]

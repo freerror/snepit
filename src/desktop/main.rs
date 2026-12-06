@@ -163,6 +163,8 @@ struct Desktop { screen: Screen, menu: menu::Menu }
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if let Screen::Open(app) = &mut self.screen && self.menu.tray.typing_dialog(ctx, app) { return; }
         let vault = match &self.screen { Screen::Open(app) => Some(app.vault()), Screen::Locked(_) => None };
         self.menu.show(ctx, vault);
         #[cfg(windows)]
