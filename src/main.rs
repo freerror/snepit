@@ -15,7 +15,7 @@ mod tui;
                   A lost passphrase cannot be recovered."
 )]
 struct Cli {
-    /// Override the default vault in $XDG_DATA_HOME/snepit/vault.git.
+    /// Override the default vault (%LOCALAPPDATA%\Snepit\vault.git on Windows; $XDG_DATA_HOME/snepit/vault.git on Unix).
     #[arg(long, global = true, value_name = "DIRECTORY")]
     vault: Option<PathBuf>,
     #[command(subcommand)]
@@ -28,6 +28,39 @@ enum Command {
     Init,
 }
 
+#[cfg(windows)]
+fn default_vault() -> Result<PathBuf> {
+    snepit::local_vault_path(env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .context("Cannot locate LocalAppData; specify --vault")
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_tui_uses_desktop_vault_unless_overridden() -> Result<()> {
+    let expected =
+        snepit::local_vault_path(env::var_os("LOCALAPPDATA").map(PathBuf::from)).unwrap();
+    assert!(expected.is_absolute() && expected.ends_with("Snepit/vault.git"));
+    for argv in [
+        vec!["snepit"],
+        vec!["snepit", "init"],
+        vec!["snepit", "--vault", "alternate"],
+    ] {
+        let path = Cli::try_parse_from(&argv)?
+            .vault
+            .map_or_else(default_vault, Ok)?;
+        assert_eq!(
+            path,
+            if argv.contains(&"--vault") {
+                PathBuf::from("alternate")
+            } else {
+                expected.clone()
+            }
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
 fn default_vault() -> Result<PathBuf> {
     let base = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

@@ -6,7 +6,10 @@ use crate::tui::{
 };
 use anyhow::{Context, Result, ensure};
 use similar::TextDiff;
-use snepit::{model::Id, template::CopyMode};
+use snepit::{
+    model::Id,
+    template::{CopyMode, FillSession, RenderPlan},
+};
 
 impl App {
     pub fn target(&self) -> Result<Target> {
@@ -170,7 +173,7 @@ impl App {
 
     pub fn copy_text(&mut self, text: String) {
         // Terminals have different OSC 52 limits. P can still paste a large snippet internally.
-        if text.len() > 60_000 {
+        if text.len() > crate::tui::CLIPBOARD_LIMIT {
             self.notice =
                 "Too large for terminal clipboard (P still works after snippet copy)".into();
         } else {
@@ -182,16 +185,30 @@ impl App {
     pub fn copy_visible(&mut self) -> Result<()> {
         match &self.modal {
             Some(Modal::Preview(preview)) => self.copy_text(preview.copy_body(self)?),
-            None => return self.copy_snippet(),
+            None => return self.copy_or_fill(false),
             _ => {}
         }
         Ok(())
     }
 
-    pub fn copy_snippet(&mut self) -> Result<()> {
+    pub fn copy_or_fill(&mut self, force: bool) -> Result<()> {
         let id = self.selected_snippet()?;
         let item = &self.data().snippets[&id];
-        let body = CopyMode::for_snippet(id, item).render(self.data(), &item.body)?;
+        let body = if item.expand_on_copy {
+            let plan = RenderPlan::prepare(self.data(), id, &item.body)?;
+            if force || !plan.inputs().is_empty() {
+                let session = FillSession::new(self.data(), id, plan)?;
+                self.modal = Some(Modal::Fill(Box::new(crate::tui::fill::Fill::new(
+                    id, session,
+                ))));
+                self.notice.clear();
+                return Ok(());
+            }
+            plan.render(&[])?
+        } else {
+            ensure!(!force, "Enable Template on the source first");
+            item.body.clone()
+        };
         self.copied = Some(item.clone());
         self.copy_text(body);
         Ok(())

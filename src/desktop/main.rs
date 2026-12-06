@@ -17,7 +17,7 @@ mod windows_acl;
 
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
-use snepit::Vault;
+use snepit::{local_vault_path as default_vault_path, Vault};
 use std::{env, fs, path::PathBuf};
 use workspace::Workspace;
 use zeroize::Zeroizing;
@@ -28,13 +28,6 @@ struct Gate {
     confirmation: Zeroizing<String>,
     create: bool,
     error: String,
-}
-
-fn default_vault_path(local_app_data: Option<PathBuf>) -> Option<PathBuf> {
-    let base = local_app_data.filter(|p| p.is_absolute());
-    #[cfg(windows)]
-    let base = base.or_else(|| known_folders::get_known_folder_path(known_folders::KnownFolder::LocalAppData));
-    Some(base?.join("Snepit").join("vault.git"))
 }
 
 #[cfg(all(test, windows))]

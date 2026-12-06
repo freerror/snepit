@@ -8,7 +8,7 @@ default-run = "snepit"
 [features]
 default = ["tui"]
 desktop = ["dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
-tui = ["dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar"]
+tui = ["dep:known-folders", "dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar"]
 
 [[bin]]
 name = "snepit"

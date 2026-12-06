@@ -1,4 +1,5 @@
 mod controls;
+mod fill;
 mod paste;
 mod project_recovery;
 mod review;

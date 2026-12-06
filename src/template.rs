@@ -6,6 +6,8 @@ use crate::model::{Collection, Id, Snippet};
 use anyhow::{Result, bail, ensure};
 use askama_parser::{Ast, Expr, LetValueOrBlock, Node, Syntax, Target, expr::Call, node::Let};
 
+mod fill;
+pub use fill::FillSession;
 mod lines;
 mod plan;
 pub use plan::{Input, RenderPlan};

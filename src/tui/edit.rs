@@ -103,7 +103,7 @@ impl Field {
         Ok(())
     }
 
-    fn select_all(&mut self) {
+    pub(super) fn select_all(&mut self) {
         // TextArea::select_all jumps to (u16::MAX, u16::MAX), short of EOF for large fields.
         self.text.move_cursor(C::Jump(0, 0));
         self.text.start_selection();

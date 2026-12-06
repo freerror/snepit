@@ -1,4 +1,4 @@
-mod overlays;
+pub(super) mod overlays;
 
 use super::{
     App,

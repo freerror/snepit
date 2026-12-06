@@ -27,6 +27,10 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect, pointer: &mut 
                 rect,
             );
         }
+        Modal::Fill(fill) => {
+            fill.draw(frame, area);
+            pointer.register(fill.field.rect);
+        }
         Modal::Editor(editor) => {
             draw_editor(frame, editor, area);
             for field in &editor.fields {
@@ -99,7 +103,7 @@ fn centered(area: Rect, height: u16) -> Rect {
     )
 }
 
-fn draw_field(frame: &mut Frame<'_>, field: &mut Field, area: Rect, selected: bool) {
+pub(in crate::tui) fn draw_field(frame: &mut Frame<'_>, field: &mut Field, area: Rect, selected: bool) {
     let border = if selected {
         Style::default().fg(Color::Cyan)
     } else {

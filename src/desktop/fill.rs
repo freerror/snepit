@@ -1,20 +1,16 @@
-use anyhow::{Context as _, Result, ensure};
+use anyhow::Result;
 use eframe::egui;
 use snepit::{
     Vault,
-    model::{Collection, Id, Snippet},
-    template::RenderPlan,
+    model::{Collection, Id},
+    template::{FillSession, RenderPlan},
 };
 
 /// Transient UI only. Nothing is parked in the vault while collecting answers.
 pub struct Fill {
-    source: Id,
-    plan: RenderPlan,
-    answers: Vec<String>,
+    session: FillSession,
     field: String,
     focus: bool,
-    title: String,
-    preview: Option<String>,
     error: String,
 }
 
@@ -26,40 +22,17 @@ pub enum Action {
 
 impl Fill {
     pub fn new(data: &Collection, source: Id, plan: RenderPlan) -> Result<Self> {
-        let item = &data.snippets[&source];
-        ensure!(item.expand_on_copy, "Enable Template on the source first");
-        data.check_active_destination(item.project)?;
-        let title = format!("{} — {}", item.title, plan.timestamp());
-        let preview = if plan.inputs().is_empty() {
-            Some(plan.render(&[])?)
-        } else {
-            None
-        };
         Ok(Self {
-            source,
-            plan,
-            answers: vec![],
+            session: FillSession::new(data, source, plan)?,
             field: String::new(),
             focus: true,
-            title,
-            preview,
             error: String::new(),
         })
     }
 
     fn advance(&mut self) -> Result<()> {
-        let input = &self.plan.inputs()[self.answers.len()];
-        input.resolve(&self.field)?;
-        self.answers.push(std::mem::take(&mut self.field));
-        if self.answers.len() == self.plan.inputs().len() {
-            match self.plan.render(&self.answers) {
-                Ok(text) => self.preview = Some(text),
-                Err(e) => {
-                    self.field = self.answers.pop().unwrap();
-                    return Err(e);
-                }
-            }
-        }
+        self.session.answer(&self.field)?;
+        self.field.clear();
         self.focus = true;
         Ok(())
     }
@@ -75,7 +48,7 @@ impl Fill {
             .show(ctx, |ui| {
                 ui.add_space(12.0);
                 ui.colored_label(ui.visuals().hyperlink_color, "SNIPPET TEMPLATE");
-                let review = self.preview.is_some();
+                let review = self.session.preview().is_some();
                 if review {
                     self.review(ui);
                 } else {
@@ -87,7 +60,7 @@ impl Fill {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let enabled = !review || !self.title.trim().is_empty();
+                    let enabled = !review || !self.session.title.trim().is_empty();
                     let label = if review {
                         "Save & copy [Enter]"
                     } else {
@@ -120,7 +93,7 @@ impl Fill {
         ui.add_space(8.0);
         let label = ui.strong("Title");
         let field = ui
-            .add(egui::TextEdit::singleline(&mut self.title).desired_width(f32::INFINITY))
+            .add(egui::TextEdit::singleline(&mut self.session.title).desired_width(f32::INFINITY))
             .labelled_by(label.id);
         if std::mem::take(&mut self.focus) {
             field.request_focus();
@@ -135,7 +108,7 @@ impl Fill {
                     .show(ui, |ui| {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(self.preview.as_deref().unwrap_or_default())
+                                egui::RichText::new(self.session.preview().unwrap_or_default())
                                     .monospace(),
                             )
                             .extend(),
@@ -145,12 +118,12 @@ impl Fill {
     }
 
     fn prompt(&mut self, ui: &mut egui::Ui) {
-        let input = &self.plan.inputs()[self.answers.len()];
+        let (input, index, count) = self.session.prompt().unwrap();
         let label = ui.heading(&input.label);
         ui.weak(format!(
             "Input {} of {} · {}",
-            self.answers.len() + 1,
-            self.plan.inputs().len(),
+            index,
+            count,
             if input.required {
                 "required"
             } else {
@@ -161,7 +134,7 @@ impl Fill {
         let response = ui
             .add(
                 egui::TextEdit::singleline(&mut self.field)
-                    .id_salt(self.answers.len())
+                    .id_salt(index)
                     .hint_text(input.default.as_deref().unwrap_or("")),
             )
             .labelled_by(label.id);
@@ -171,28 +144,9 @@ impl Fill {
     }
 
     pub fn save(&self, vault: &mut Vault, ctx: &egui::Context) -> Result<Id> {
-        let body = self
-            .preview
-            .as_ref()
-            .context("Preview the result before saving")?;
-        ensure!(!self.title.trim().is_empty(), "Enter a title");
-        let mut id = 0;
-        vault.update(|c| {
-            let source = c
-                .snippets
-                .get(&self.source)
-                .context("Source no longer exists")?;
-            id = c.add_snippet(Snippet {
-                title: self.title.clone(),
-                body: body.clone(),
-                project: source.project,
-                tags: source.tags.clone(),
-                language: source.language.clone(),
-                ..Default::default()
-            });
-            Ok(())
-        })?;
-        super::feedback::copy(ctx, body.clone(), super::feedback::Target::Row(id));
+        let id = self.session.save(vault)?;
+        let body = self.session.preview().unwrap().to_owned();
+        super::feedback::copy(ctx, body, super::feedback::Target::Row(id));
         Ok(id)
     }
 }

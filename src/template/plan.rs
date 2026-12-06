@@ -78,7 +78,7 @@ impl RenderPlan {
     pub fn render(&self, answers: &[String]) -> Result<String> {
         ensure!(
             answers.len() == self.inputs.len(),
-            "Template declares inputs; use Fill, copy & save on Desktop"
+            "Template declares inputs; use Fill, copy & save from the snippet list"
         );
         let values = self
             .inputs

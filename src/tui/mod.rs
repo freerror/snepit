@@ -1,6 +1,7 @@
 mod app;
 mod appearance;
 mod edit;
+mod fill;
 mod help;
 mod history;
 mod keys;
@@ -25,6 +26,8 @@ use std::{
     io::{self, Write},
     time::{Duration, Instant},
 };
+
+const CLIPBOARD_LIMIT: usize = 60_000;
 
 struct RestoreTerminal;
 

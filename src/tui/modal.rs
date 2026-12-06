@@ -207,6 +207,7 @@ impl Preview {
 }
 
 pub enum Modal {
+    Fill(Box<super::fill::Fill>),
     LoadingDeletedSnippets,
     Editor(Box<Editor>),
     Prompt(PromptKind, Box<Field>),
@@ -243,6 +244,7 @@ impl Modal {
     pub fn key(&mut self, app: &mut App, key: KeyEvent) -> Result<bool> {
         match self {
             Self::LoadingDeletedSnippets => Ok(key.code == K::Esc),
+            Self::Fill(fill) => fill.key(app, key),
             Self::Editor(editor) => editor.key(app, key),
             Self::Picker(picker) => picker.key(app, key),
             Self::Preview(preview) => preview.key(app, key),
@@ -270,6 +272,7 @@ impl Modal {
 
     pub fn paste(&mut self, text: &str) -> Result<()> {
         match self {
+            Self::Fill(fill) => fill.field.paste(text),
             Self::Editor(editor) => editor.paste(text),
             Self::Prompt(_, field) => field.paste(text),
             Self::Picker(picker) if picker.searching => {
