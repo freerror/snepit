@@ -1,5 +1,5 @@
 //! Collection queries shared by terminal and future frontends.
-use crate::model::{Collection, Id, Snippet, Status};
+use crate::model::{Collection, Id, ItemTarget, Snippet, Status};
 use std::{cmp::Reverse, collections::BTreeSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -73,6 +73,29 @@ impl Filter {
     }
 }
 
+/// Root (or Unfiled) first, then active destinations in the user's sort order.
+pub fn move_destinations(
+    data: &Collection,
+    target: ItemTarget,
+    sort: Sort,
+) -> impl Iterator<Item = (Option<Id>, String)> + '_ {
+    let root = match target {
+        ItemTarget::Project(_) => "Root (no parent)",
+        ItemTarget::Snippet(_) => "Unfiled (no project)",
+    };
+    let active = Filter {
+        sort,
+        ..Default::default()
+    }
+    .projects(data, "");
+    std::iter::once((None, root.into())).chain(
+        active
+            .into_iter()
+            .filter(move |&id| !target.would_create_cycle(data, Some(id)))
+            .map(|id| (Some(id), data.project_path(id))),
+    )
+}
+
 /// Projects needed to navigate to archived snippets or explicitly archived projects.
 fn archived_project_paths(data: &Collection) -> BTreeSet<Id> {
     let mut paths = BTreeSet::new();
@@ -113,4 +136,57 @@ pub fn fuzzy(needle: &str, haystack: &str) -> bool {
         .chars()
         .flat_map(char::to_lowercase)
         .all(|ch| chars.any(|candidate| candidate == ch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Project;
+
+    #[test]
+    fn move_choices_and_writes_respect_the_project_tree() -> anyhow::Result<()> {
+        let mut data = Collection::default();
+        let source = data.add_project(Project {
+            title: "Source".into(),
+            ..Default::default()
+        });
+        let child = data.add_project(Project {
+            title: "Child".into(),
+            parent: Some(source),
+            ..Default::default()
+        });
+        let other = data.add_project(Project {
+            title: "Other".into(),
+            ..Default::default()
+        });
+        let snippet = ItemTarget::Snippet(data.add_snippet(Snippet::default()));
+        let project = ItemTarget::Project(source);
+        let choices = |data: &Collection, target| {
+            move_destinations(data, target, Sort::Name)
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(choices(&data, project), [None, Some(other)]);
+        assert_eq!(
+            choices(&data, snippet),
+            [None, Some(other), Some(source), Some(child)]
+        );
+
+        // A destination can become invalid after the picker opens.
+        data.projects.get_mut(&other).unwrap().archived = true;
+        assert_eq!(choices(&data, project), [None]);
+        for invalid in [source, child, other, Id::MAX] {
+            assert!(data.move_item(project, Some(invalid)).is_err());
+            assert_eq!(data.projects[&source].parent, None);
+        }
+        assert!(data.move_item(snippet, Some(other)).is_err());
+        data.move_item(snippet, Some(child))?;
+        data.projects.get_mut(&other).unwrap().archived = false;
+        for parent in [Some(other), None] {
+            data.move_item(project, parent)?;
+            assert_eq!(data.projects[&source].parent, parent);
+            assert_eq!(data.projects[&child].parent, Some(source));
+        }
+        Ok(())
+    }
 }

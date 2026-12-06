@@ -15,11 +15,7 @@ use snepit::{
     template::CopyMode,
 };
 
-#[derive(Clone, Copy)]
-pub enum Target {
-    Project(Id),
-    Snippet(Id),
-}
+pub use snepit::model::ItemTarget as Target;
 
 #[derive(Clone, Copy)]
 pub enum PromptKind {

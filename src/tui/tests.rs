@@ -122,6 +122,22 @@ fn new_items_accept_typing_and_existing_items_open_in_normal() -> Result<()> {
 }
 
 #[test]
+fn move_picker_files_a_snippet_then_returns_it_to_unfiled() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_project(&mut app, "Tools");
+    let project = *app.data().projects.keys().next().unwrap();
+    create_snippet(&mut app, "Example", "body");
+    let id = app.selected_snippet()?;
+    for (keys, destination) in [("mj", Some(project)), ("m", None)] {
+        press(&mut app, keys);
+        key(&mut app, K::Enter);
+        assert_eq!(app.data().snippets[&id].project, destination);
+    }
+    Ok(())
+}
+
+#[test]
 fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");

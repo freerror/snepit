@@ -4,6 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Id = u64;
 
+#[derive(Clone, Copy)]
+pub enum ItemTarget {
+    Project(Id),
+    Snippet(Id),
+}
+
+impl ItemTarget {
+    pub(crate) fn would_create_cycle(self, data: &Collection, parent: Option<Id>) -> bool {
+        matches!(self, Self::Project(id) if data.within(parent, id))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     #[default]
@@ -127,7 +139,10 @@ impl Collection {
         use anyhow::Context as _;
         let snippet = match draft {
             Draft::Snippet(Some(id), item) => {
-                let live = self.snippets.get_mut(&id).context("Snippet was deleted; discard this draft")?;
+                let live = self
+                    .snippets
+                    .get_mut(&id)
+                    .context("Snippet was deleted; discard this draft")?;
                 live.title = item.title;
                 live.body = item.body;
                 live.expand_on_copy = item.expand_on_copy;
@@ -138,7 +153,10 @@ impl Collection {
             }
             Draft::Snippet(None, item) => Some(self.add_snippet(item)),
             Draft::Project(Some(id), item) => {
-                let live = self.projects.get_mut(&id).context("Project was deleted; discard this draft")?;
+                let live = self
+                    .projects
+                    .get_mut(&id)
+                    .context("Project was deleted; discard this draft")?;
                 live.title = item.title;
                 live.notes = item.notes;
                 None
@@ -294,12 +312,36 @@ impl Collection {
         Ok(())
     }
 
-    /// Check a creation destination without relying on frontend filters.
+    pub fn move_item(&mut self, target: ItemTarget, parent: Option<Id>) -> Result<()> {
+        use anyhow::Context as _;
+        self.check_active_destination(parent)?;
+        ensure!(
+            !target.would_create_cycle(self, parent),
+            "Project nesting would create a cycle"
+        );
+        match target {
+            ItemTarget::Project(id) => {
+                self.projects
+                    .get_mut(&id)
+                    .context("Project is missing")?
+                    .parent = parent
+            }
+            ItemTarget::Snippet(id) => {
+                self.snippets
+                    .get_mut(&id)
+                    .context("Snippet is missing")?
+                    .project = parent
+            }
+        }
+        Ok(())
+    }
+
+    /// Check a creation or move destination without relying on frontend filters.
     pub fn check_active_destination(&self, id: Option<Id>) -> Result<()> {
         self.check_project(id)?;
         ensure!(
             id.is_none_or(|id| !self.projects[&id].archived),
-            "Creation destination is archived; restore that project first"
+            "Project destination is archived; restore that project first"
         );
         Ok(())
     }

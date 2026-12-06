@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use crossterm::event::KeyCode as K;
 use snepit::{
     model::{Status, parse_tags},
-    query::Filter,
+    query::move_destinations,
 };
 
 impl App {
@@ -135,25 +135,8 @@ impl App {
 
     pub fn move_picker(&mut self) -> Result<()> {
         let target = self.target()?;
-        let root = match target {
-            Target::Project(_) => "Root (no parent)",
-            Target::Snippet(_) => "Unfiled (no project)",
-        };
-        let listing = Filter {
-            sort: self.filter.sort,
-            ..Filter::default()
-        }
-        .projects(self.data(), "");
-        let choices = std::iter::once((root.into(), Value::Project(None)))
-            .chain(
-                listing
-                    .into_iter()
-                    .filter(|id| match target {
-                        Target::Project(parent) => !self.data().within(Some(*id), parent),
-                        Target::Snippet(_) => true,
-                    })
-                    .map(|id| (self.data().project_path(id), Value::Project(Some(id)))),
-            )
+        let choices = move_destinations(self.data(), target, self.filter.sort)
+            .map(|(id, path)| (path, Value::Project(id)))
             .collect();
         self.open_picker(
             "Move to an active project",
@@ -232,15 +215,7 @@ impl App {
                 self.after_save("Status saved");
             }
             (PickerKind::Move(target), Value::Project(project)) => {
-                self.vault.update(|data| {
-                    match target {
-                        Target::Project(id) => data.projects.get_mut(&id).unwrap().parent = project,
-                        Target::Snippet(id) => {
-                            data.snippets.get_mut(&id).unwrap().project = project
-                        }
-                    }
-                    Ok(())
-                })?;
+                self.vault.update(|data| data.move_item(target, project))?;
                 self.after_save("Move saved");
             }
             _ => bail!("Unexpected picker selection"),

@@ -1,5 +1,9 @@
 use super::*;
 use anyhow::Context as _;
+use snepit::{
+    model::{Collection, ItemTarget},
+    query::move_destinations,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum ProjectAction {
@@ -126,40 +130,39 @@ impl Change {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Choice {
+    Move { source: Id, parent: Option<Id> },
+    Recover(Id),
+}
+
 pub(super) struct Picker {
-    // None: choose a deleted project. Some: choose a new parent for this live project.
-    moving: Option<Id>,
-    choices: Vec<(Option<Id>, String)>,
+    heading: &'static str,
+    choices: Vec<(Choice, String)>,
     search: String,
     cursor: usize,
     pending_g: bool,
 }
 
 impl Picker {
-    fn new(app: &Workspace, moving: Option<Id>) -> Self {
-        let data = app.vault.collection();
-        let choices = if let Some(source) = moving {
-            let active = Filter {
-                sort: app.filter.sort,
-                ..Default::default()
-            };
-            std::iter::once((None, "Root (no parent)".into()))
-                .chain(
-                    active
-                        .projects(data, "")
-                        .into_iter()
-                        .filter(|&id| !data.within(Some(id), source))
-                        .map(|id| (Some(id), data.project_path(id))),
-                )
-                .collect()
-        } else {
-            app.vault
-                .deleted_projects()
-                .map(|(id, path)| (Some(id), format!("{path} (#{id})")))
-                .collect()
-        };
+    fn move_project(data: &Collection, source: Id, sort: Sort) -> Self {
+        let choices = move_destinations(data, ItemTarget::Project(source), sort)
+            .map(|(parent, name)| (Choice::Move { source, parent }, name))
+            .collect();
+        Self::new("Move to an active project", choices)
+    }
+
+    fn recover(vault: &Vault) -> Self {
+        let choices = vault
+            .deleted_projects()
+            .map(|(id, path)| (Choice::Recover(id), format!("{path} (#{id})")))
+            .collect();
+        Self::new("Recover a deleted project", choices)
+    }
+
+    fn new(heading: &'static str, choices: Vec<(Choice, String)>) -> Self {
         Self {
-            moving,
+            heading,
             choices,
             search: String::new(),
             cursor: 0,
@@ -167,13 +170,8 @@ impl Picker {
         }
     }
 
-    // The outer Option is selection; the inner None is a real destination (root).
-    fn show(&mut self, ui: &mut egui::Ui) -> Option<Option<Id>> {
-        ui.heading(if self.moving.is_some() {
-            "Move to an active project"
-        } else {
-            "Recover a deleted project"
-        });
+    fn show(&mut self, ui: &mut egui::Ui) -> Option<Choice> {
+        ui.heading(self.heading);
         let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Find project"));
         if search.changed() {
             self.cursor = 0;
@@ -205,13 +203,13 @@ impl Picker {
         egui::ScrollArea::vertical()
             .max_height(ui.available_height() - 40.0)
             .show(ui, |ui| {
-                for (i, (id, name)) in rows.into_iter().enumerate() {
+                for (i, (choice, name)) in rows.into_iter().enumerate() {
                     let row = ui.selectable_label(i == self.cursor, name);
                     if self.cursor == i && before != i {
                         row.scroll_to_me(None);
                     }
                     if row.clicked() {
-                        return Some(*id);
+                        return Some(*choice);
                     }
                 }
                 None
@@ -242,8 +240,12 @@ impl Workspace {
                 return;
             }
             Archive(id) => ProjectDialog::archive(&self.vault, id),
-            Move(id) => ProjectDialog::Pick(Picker::new(self, Some(id))),
-            Recover => ProjectDialog::Pick(Picker::new(self, None)),
+            Move(id) => ProjectDialog::Pick(Picker::move_project(
+                self.vault.collection(),
+                id,
+                self.filter.sort,
+            )),
+            Recover => ProjectDialog::Pick(Picker::recover(&self.vault)),
         });
     }
 
@@ -283,26 +285,19 @@ impl Workspace {
                         });
                         Ok(Some(dialog))
                     }
-                    ProjectDialog::Pick(mut picker) => {
-                        if let Some(choice) = picker.show(ui) {
-                            if let Some(source) = picker.moving {
-                                self.vault.update(|c| {
-                                    c.check_active_destination(choice)?;
-                                    c.projects
-                                        .get_mut(&source)
-                                        .context("Project is missing")?
-                                        .parent = choice;
-                                    Ok(())
-                                })?;
-                                self.project_changed("Project moved.");
-                                return Ok(None);
-                            } else if let Some(id) = choice {
-                                return Ok(Some(ProjectDialog::Confirm(Change::Recover(id))));
-                            }
+                    ProjectDialog::Pick(mut picker) => match picker.show(ui) {
+                        Some(Choice::Move { source, parent }) => {
+                            self.vault
+                                .update(|c| c.move_item(ItemTarget::Project(source), parent))?;
+                            self.project_changed("Project moved.");
+                            Ok(None)
                         }
-                        Ok((!ui.button("Cancel [Esc]").clicked())
-                            .then_some(ProjectDialog::Pick(picker)))
-                    }
+                        Some(Choice::Recover(id)) => {
+                            Ok(Some(ProjectDialog::Confirm(Change::Recover(id))))
+                        }
+                        None => Ok((!ui.button("Cancel [Esc]").clicked())
+                            .then_some(ProjectDialog::Pick(picker))),
+                    },
                     ProjectDialog::Confirm(change) => {
                         let (title, path, effect) = change.prompt(&self.vault);
                         ui.heading(title);
