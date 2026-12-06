@@ -38,5 +38,5 @@ EDITOR       New projects and snippets start in Insert; existing items open in N
              Normal: u/Ctrl+r undo/redo, y copy field, d clear.
 SCRATCH      \\ focus scratch  •  Ctrl+s save  •  Esc normal, save/unfocus, then close.
 GENERAL      u undo / Ctrl+r redo session changes (adds history)
-             ? help  •  T cycle theme (Terminal / Lagoon / Plum)  •  Ctrl+l redraw  •  q or Ctrl+c quit (main screen)
+             ? help  •  T cycle theme (Terminal / Lagoon / Plum / Tokyo Night)  •  Ctrl+l redraw  •  q or Ctrl+c quit (main screen)
 ";

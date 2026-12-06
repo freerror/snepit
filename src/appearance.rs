@@ -7,6 +7,7 @@ pub const COPY_FLASH: Duration = Duration::from_millis(200);
 pub enum Scheme {
     Lagoon,
     Plum,
+    TokyoNight,
 }
 
 pub struct Palette {
@@ -18,11 +19,12 @@ pub struct Palette {
 }
 
 impl Scheme {
-    pub const ALL: [Self; 2] = [Self::Lagoon, Self::Plum];
+    pub const ALL: [Self; 3] = [Self::Lagoon, Self::Plum, Self::TokyoNight];
     pub fn name(self) -> &'static str {
         match self {
             Self::Lagoon => "Lagoon",
             Self::Plum => "Plum",
+            Self::TokyoNight => "Tokyo Night",
         }
     }
     pub fn palette(self) -> Palette {
@@ -40,6 +42,13 @@ impl Scheme {
                 ink: [255, 234, 248],
                 accent: [248, 164, 201],
                 selection: [110, 58, 100],
+            },
+            Self::TokyoNight => Palette {
+                canvas: [26, 27, 38],
+                panel: [36, 40, 59],
+                ink: [192, 202, 245],
+                accent: [122, 162, 247],
+                selection: [51, 70, 124],
             },
         }
     }

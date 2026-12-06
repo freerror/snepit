@@ -11,9 +11,11 @@ use snepit::appearance::Scheme;
 impl App {
     pub fn next_theme(&mut self) {
         self.scheme = match self.scheme {
-            None => Some(Scheme::Lagoon),
-            Some(Scheme::Lagoon) => Some(Scheme::Plum),
-            Some(Scheme::Plum) => None,
+            None => Scheme::ALL.first().copied(),
+            Some(current) => Scheme::ALL
+                .windows(2)
+                .find(|pair| pair[0] == current)
+                .map(|pair| pair[1]),
         };
         self.notice = format!("Theme: {}", self.scheme.map_or("Terminal", Scheme::name));
     }
