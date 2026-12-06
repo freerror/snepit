@@ -1,66 +1,23 @@
 mod native;
+mod shortcut;
+use shortcut::Shortcut;
 #[cfg(test)]
 mod tests;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use eframe::{CreationContext, egui};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
-    fmt, fs,
+    fs,
     io::Write,
     path::{Path, PathBuf},
     rc::Rc,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shortcut {
-    Off,
-    CtrlAlt(char),
-    CtrlShift(char),
-}
-
-impl Shortcut {
-    fn keys(self) -> Option<(u32, u32)> {
-        match self {
-            Self::Off => None,
-            Self::CtrlAlt(c) => Some((MOD_CONTROL | MOD_ALT, c as u32)),
-            Self::CtrlShift(c) => Some((MOD_CONTROL | MOD_SHIFT, c as u32)),
-        }
-    }
-
-    fn parse(value: &str) -> Result<Self> {
-        if value == "Disabled" {
-            return Ok(Self::Off);
-        }
-        let (mods, key) = value.rsplit_once('+').context("Invalid shortcut")?;
-        ensure!(
-            key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase(),
-            "Expected A–Z"
-        );
-        let c = key.as_bytes()[0] as char;
-        match mods {
-            "Ctrl+Alt" => Ok(Self::CtrlAlt(c)),
-            "Ctrl+Shift" => Ok(Self::CtrlShift(c)),
-            _ => anyhow::bail!("Unknown shortcut modifiers"),
-        }
-    }
-}
-
-impl fmt::Display for Shortcut {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Off => write!(f, "Disabled"),
-            Self::CtrlAlt(c) => write!(f, "Ctrl+Alt+{c}"),
-            Self::CtrlShift(c) => write!(f, "Ctrl+Shift+{c}"),
-        }
-    }
-}
 
 fn load(path: &Path) -> Result<Shortcut> {
     match fs::read_to_string(path) {
         Ok(value) => Shortcut::parse(value.trim()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Shortcut::CtrlAlt('S')),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Shortcut::DEFAULT),
         Err(e) => Err(e.into()),
     }
 }
@@ -69,7 +26,7 @@ fn save(path: &Path, shortcut: Shortcut) -> Result<()> {
     let parent = path.parent().context("Missing settings directory")?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    writeln!(tmp, "{shortcut}")?;
+    writeln!(tmp, "{}", shortcut.setting())?;
     tmp.persist(path)?;
     Ok(())
 }
@@ -79,6 +36,7 @@ pub struct Tray {
     window: Option<Rc<native::Window>>,
     path: Option<PathBuf>,
     active: Option<Shortcut>,
+    candidate: Option<Shortcut>,
     error: String,
 }
 
@@ -125,48 +83,80 @@ impl Tray {
             if !self.error.is_empty() {
                 ui.colored_label(ui.visuals().error_fg_color, &self.error);
             }
-            for (label, make) in [
-                ("Ctrl+Alt", Shortcut::CtrlAlt as fn(char) -> Shortcut),
-                ("Ctrl+Shift", Shortcut::CtrlShift),
-            ] {
-                ui.menu_button(label, |ui| {
-                    egui::Grid::new(label).num_columns(6).show(ui, |ui| {
-                        for (i, key) in ('A'..='Z').enumerate() {
-                            let value = make(key);
-                            if ui
-                                .selectable_label(self.active == Some(value), key.to_string())
-                                .clicked()
-                            {
-                                self.apply(ui, value);
-                            }
-                            if i % 6 == 5 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                });
+            if ui
+                .add_enabled(
+                    self.window.is_some() && self.path.is_some(),
+                    egui::Button::new("Record shortcut…"),
+                )
+                .clicked()
+            {
+                self.window.as_ref().unwrap().recording.set(true);
+                self.candidate = None;
+                self.error.clear();
+                ui.close_menu();
             }
             if ui
                 .selectable_label(self.active == Some(Shortcut::Off), "Disabled")
                 .clicked()
+                && self.apply(Shortcut::Off)
             {
-                self.apply(ui, Shortcut::Off);
+                ui.close_menu();
             }
         });
     }
 
-    fn apply(&mut self, ui: &mut egui::Ui, value: Shortcut) {
+    /// Returns true even on the closing frame so captured keys never reach the workspace.
+    pub fn recorder(&mut self, ctx: &egui::Context) -> bool {
+        let Some(window) = self.window.clone().filter(|w| w.recording.get()) else {
+            return false;
+        };
+        if let Some((mods, vk)) = window.captured.take() {
+            match Shortcut::chord(mods, vk) {
+                Ok(value) => {
+                    self.candidate = Some(value);
+                    self.error.clear();
+                }
+                Err(e) => {
+                    self.candidate = None;
+                    self.error = e.to_string();
+                }
+            }
+        }
+        let dialog = egui::Modal::new("record global shortcut".into()).show(ctx, |ui| {
+            ui.heading("Record global shortcut");
+            ui.label("Hold Win, Ctrl or Alt and press a letter, number, symbol or Space. F1–F24 also work without modifiers. You can add Shift.");
+            ui.weak("If nothing appears, Windows or another app may already use that shortcut.");
+            ui.strong(self.candidate.map_or_else(|| "Waiting for keys…".into(), |v| v.to_string()));
+            if !self.error.is_empty() { ui.colored_label(ui.visuals().error_fg_color, &self.error); }
+            ui.horizontal(|ui| {
+                let save = ui.add_enabled(self.candidate.is_some(), egui::Button::new("Save")).clicked();
+                (save, ui.button("Cancel (Esc)").clicked())
+            }).inner
+        });
+        let (save, cancel) = dialog.inner;
+        if cancel
+            || dialog.should_close()
+            || (save && self.candidate.is_some_and(|v| self.apply(v)))
+        {
+            window.recording.set(false);
+            self.candidate = None;
+            self.error.clear();
+        }
+        true
+    }
+
+    fn apply(&mut self, value: Shortcut) -> bool {
         let (Some(window), Some(path)) = (&self.window, &self.path) else {
-            return;
+            return false;
         };
         if self.active != Some(value)
             && let Err(e) = window.bind(value, || save(path, value))
         {
             self.error = format!("{e:#}");
-            return;
+            return false;
         }
         self.active = Some(value);
         self.error.clear();
-        ui.close_menu();
+        true
     }
 }

@@ -6,7 +6,11 @@ use windows_sys::{
         Foundation::*,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
+            Input::KeyboardAndMouse::{
+                GetKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+                RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU,
+                VK_RETURN, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
+            },
             Shell::*,
             WindowsAndMessaging::*,
         },
@@ -29,6 +33,8 @@ pub(super) struct Window {
     explorer_restart: u32,
     icon: Cell<bool>,
     pub search: Cell<bool>,
+    pub recording: Cell<bool>,
+    pub captured: Cell<Option<(u32, u32)>>,
     binding: Cell<Option<i32>>,
 }
 
@@ -41,6 +47,8 @@ impl Window {
             explorer_restart: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             icon: false.into(),
             search: false.into(),
+            recording: false.into(),
+            captured: None.into(),
             binding: None.into(),
         });
         // The subclass owns one strong reference until WM_NCDESTROY. No Rust borrow
@@ -149,6 +157,19 @@ impl Window {
     }
 }
 
+fn modifiers() -> u32 {
+    [
+        (VK_CONTROL, MOD_CONTROL),
+        (VK_MENU, MOD_ALT),
+        (VK_SHIFT, MOD_SHIFT),
+        (VK_LWIN, MOD_WIN),
+        (VK_RWIN, MOD_WIN),
+    ]
+    .into_iter()
+    .filter(|(vk, _)| unsafe { GetKeyState(i32::from(*vk)) } < 0)
+    .fold(0, |mods, (_, flag)| mods | flag)
+}
+
 unsafe extern "system" fn dispatch(
     hwnd: HWND,
     msg: u32,
@@ -164,7 +185,41 @@ unsafe extern "system" fn dispatch(
         Rc::from_raw(ptr)
     };
     match msg {
-        WM_HOTKEY if state.binding.get() == Some(wp as i32) => state.show(),
+        // Only observe key presses delivered to this window while its recorder is open.
+        // The existing registered chord arrives as WM_HOTKEY, not ordinary key input.
+        WM_HOTKEY if state.binding.get() == Some(wp as i32) => {
+            if state.recording.get() && unsafe { GetForegroundWindow() } == hwnd {
+                state
+                    .captured
+                    .set(Some((lp as u32 & 0xffff, (lp as u32 >> 16) & 0xffff)));
+                state.ctx.request_repaint();
+            } else {
+                state.show();
+            }
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN if state.recording.get() => {
+            let vk = wp as u16;
+            let mods = modifiers();
+            if (vk == VK_SPACE && mods == 0)
+                || matches!(
+                    vk,
+                    VK_ESCAPE
+                        | VK_RETURN
+                        | VK_TAB
+                        | VK_SHIFT
+                        | VK_CONTROL
+                        | VK_MENU
+                        | VK_LWIN
+                        | VK_RWIN
+                )
+            {
+                return unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
+            }
+            if lp & (1 << 30) == 0 {
+                state.captured.set(Some((mods, u32::from(vk))));
+                state.ctx.request_repaint();
+            }
+        }
         CALLBACK if wp == 1 && lp as u32 == WM_LBUTTONUP => state.show(),
         WM_SIZE if wp == SIZE_MINIMIZED as usize && state.has_icon() => {
             let result = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };

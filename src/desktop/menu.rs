@@ -79,6 +79,8 @@ impl Menu {
         {
             self.export = None;
         }
+        #[cfg(windows)]
+        let bar_active = self.tray.recorder(ctx) || bar_active;
         if bar_active || help_active || exporting {
             // Leave pointer and viewport events (especially close/park) alone. Esc
             // dismissing a menu must not also park a draft or exit history.

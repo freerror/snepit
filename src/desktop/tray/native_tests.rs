@@ -32,11 +32,11 @@ fn native_minimize_and_both_restore_routes() -> anyhow::Result<()> {
     let fixture = Fixture(hwnd);
     let state = Window::install(hwnd, egui::Context::default())?;
     assert!(state.has_icon());
-    state.bind(Shortcut::CtrlAlt('J'), || Ok(()))?;
+    state.bind(Shortcut::parse("Ctrl+Alt+J")?, || Ok(()))?;
     let id = state.binding.get().unwrap();
     assert!(
         state
-            .bind(Shortcut::CtrlShift('J'), || anyhow::bail!(
+            .bind(Shortcut::parse("Ctrl+Shift+J")?, || anyhow::bail!(
                 "disk unavailable"
             ))
             .is_err()
@@ -56,6 +56,20 @@ fn native_minimize_and_both_restore_routes() -> anyhow::Result<()> {
         }
         assert!(state.search.take());
     }
+    state.recording.set(true);
+    unsafe {
+        SendMessageW(hwnd, WM_KEYDOWN, 0x78, 0);
+    } // F9
+    assert_eq!(state.captured.take().map(|(_, vk)| vk), Some(0x78));
+    unsafe {
+        SendMessageW(hwnd, WM_KEYDOWN, 0x78, 1 << 30);
+    }
+    assert_eq!(state.captured.take(), None, "ignore auto-repeat");
+    state.recording.set(false);
+    unsafe {
+        SendMessageW(hwnd, WM_KEYDOWN, 0x77, 0);
+    }
+    assert_eq!(state.captured.take(), None, "only listen in the dialog");
     state.bind(Shortcut::Off, || Ok(()))?;
     unsafe {
         SendMessageW(hwnd, WM_HOTKEY, id as usize, 0);
