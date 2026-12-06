@@ -43,6 +43,32 @@ fn copies_nested_current_bodies_but_never_interprets_plain_code() -> Result<()> 
 }
 
 #[test]
+fn key_actions_only_expand_for_typing() -> Result<()> {
+    let mut data = Collection::default();
+    data.snippets
+        .insert(2, snippet("{{ tab() }}{{ enter() }}", true));
+    data.snippets.insert(3, snippet("{{ tab() }}", false));
+    let plan = RenderPlan::prepare(
+        &data,
+        1,
+        concat!(
+            "{% let x = input(\"Field\", true) %}{{ x }}\t\r\n",
+            "{% include \"2\" %}{% include \"3\" %}\r{{ enter() }}\n",
+        ),
+    )?;
+    let answers = ["{{ enter() }}".to_owned()];
+    assert_eq!(plan.render(&answers)?, "{{ enter() }}\t\r\n{{ tab() }}\r\n");
+    assert_eq!(
+        plan.render_for_typing(&answers)?,
+        "{{ enter() }}\t\r\n\t\r\n{{ tab() }}\r\r\n\n"
+    );
+    for invalid in ["{{ tab(1) }}", "{{ escape() }}"] {
+        assert!(RenderPlan::prepare(&data, 1, invalid).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_references_are_atomic_errors() {
     let mut data = Collection::default();
     data.snippets

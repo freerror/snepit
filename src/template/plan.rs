@@ -26,11 +26,18 @@ impl Input {
     }
 }
 
-/// Expanded literal text with insertion points for answers. Answers never go back through the parser.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Insertion {
+    Answer(usize),
+    Enter,
+    Tab,
+}
+
+/// Only parsed template expressions create insertions; answers are always literal.
 #[derive(Debug, Default)]
 pub struct RenderPlan {
     text: String,
-    slots: Vec<(usize, usize)>,
+    slots: Vec<(usize, Insertion)>,
     pub(super) inputs: Vec<Input>,
     pub(super) timestamp: String,
 }
@@ -66,16 +73,24 @@ impl RenderPlan {
         Ok(())
     }
 
-    pub(super) fn slot(&mut self, index: usize) -> Result<()> {
+    pub(super) fn slot(&mut self, insertion: Insertion) -> Result<()> {
         ensure!(
             self.slots.len() < 65536,
-            "Template exceeds 65536 input references"
+            "Template exceeds 65536 insertions"
         );
-        self.slots.push((self.text.len(), index));
+        self.slots.push((self.text.len(), insertion));
         Ok(())
     }
 
     pub fn render(&self, answers: &[String]) -> Result<String> {
+        self.render_output(answers, false)
+    }
+
+    pub fn render_for_typing(&self, answers: &[String]) -> Result<String> {
+        self.render_output(answers, true)
+    }
+
+    fn render_output(&self, answers: &[String], typing: bool) -> Result<String> {
         ensure!(
             answers.len() == self.inputs.len(),
             "Template declares inputs; use Fill, copy & save from the snippet list"
@@ -87,18 +102,25 @@ impl RenderPlan {
             .map(|(i, a)| i.resolve(a))
             .collect::<Result<Vec<_>>>()?;
         let mut size = self.text.len();
-        for &(_, index) in &self.slots {
+        let value = |slot| match slot {
+            Insertion::Answer(i) => values[i],
+            // The keyboard planner treats CRLF as one Enter, even next to a literal CR or LF.
+            Insertion::Enter if typing => "\r\n",
+            Insertion::Tab if typing => "\t",
+            _ => "",
+        };
+        for &(_, slot) in &self.slots {
             ensure!(
-                values[index].len() <= BYTE_LIMIT - size,
+                value(slot).len() <= BYTE_LIMIT - size,
                 "Expanded template exceeds 4 MiB"
             );
-            size += values[index].len();
+            size += value(slot).len();
         }
         let mut result = String::with_capacity(size);
         let mut start = 0;
-        for &(end, index) in &self.slots {
+        for &(end, slot) in &self.slots {
             result.push_str(&self.text[start..end]);
-            result.push_str(values[index]);
+            result.push_str(value(slot));
             start = end;
         }
         result.push_str(&self.text[start..]);

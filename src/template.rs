@@ -10,6 +10,7 @@ mod fill;
 pub use fill::FillSession;
 mod lines;
 mod plan;
+use plan::Insertion;
 pub use plan::{Input, RenderPlan};
 
 /// Use the displayed version's expansion setting and body, even in a historical preview.
@@ -132,6 +133,16 @@ impl Expansion<'_> {
         expr: &Expr<'_>,
         locals: &BTreeMap<String, Binding>,
     ) -> Result<()> {
+        if let Expr::Call(call) = expr {
+            return match &**call.path {
+                Expr::Var(name) if call.args.is_empty() && call.generics.is_none() => match *name {
+                    "enter" => self.plan.slot(Insertion::Enter),
+                    "tab" => self.plan.slot(Insertion::Tab),
+                    _ => bail!("Snippet {id}: expected enter() or tab()"),
+                },
+                _ => bail!("Snippet {id}: expected enter() or tab()"),
+            };
+        }
         let Expr::Var(name) = expr else {
             bail!("Snippet {id}: expected a simple variable name")
         };
@@ -142,7 +153,7 @@ impl Expansion<'_> {
             }
             "today" => self.plan.append(&self.today),
             name => match locals.get(name) {
-                Some(Binding::Slot(i)) => self.plan.slot(*i),
+                Some(Binding::Slot(i)) => self.plan.slot(Insertion::Answer(*i)),
                 Some(Binding::Text(text)) => self.plan.append(text),
                 None => {
                     let index = self
@@ -155,7 +166,7 @@ impl Expansion<'_> {
                                 "Snippet {id}: unknown name {name}; declare it before use"
                             )
                         })?;
-                    self.plan.slot(index)
+                    self.plan.slot(Insertion::Answer(index))
                 }
             },
         }

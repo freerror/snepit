@@ -64,6 +64,10 @@ impl FillSession {
         self.preview.as_deref()
     }
 
+    pub fn typing_text(&self) -> Result<String> {
+        self.plan.render_for_typing(&self.answers)
+    }
+
     pub fn save(&self, vault: &mut Vault) -> Result<Id> {
         let body = self.preview().context("Preview the result before saving")?;
         ensure!(!self.title.trim().is_empty(), "Enter a title");
