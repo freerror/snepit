@@ -7,7 +7,7 @@ default-run = "snepit"
 
 [features]
 default = ["tui"]
-desktop = ["dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
+desktop = ["dep:raw-window-handle", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_LibraryLoader", "dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:similar", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
 tui = ["dep:known-folders", "dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword", "dep:similar"]
 
 [[bin]]
@@ -50,6 +50,7 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled-sq
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "x11"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = { version = "0.6", optional = true }
 known-folders = { version = "1.4", optional = true }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"], optional = true }
 # Enable the D3D12 backend (including Windows' software adapter) for eframe.

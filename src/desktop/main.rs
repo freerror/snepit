@@ -10,6 +10,8 @@ mod menu;
 mod rows;
 mod theme;
 mod workspace;
+#[cfg(windows)]
+mod tray;
 
 #[cfg(all(test, windows))]
 #[path = "../../tests/support/windows_acl.rs"]
@@ -142,6 +144,10 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let vault = match &self.screen { Screen::Open(app) => Some(app.vault()), Screen::Locked(_) => None };
         self.menu.show(ctx, vault);
+        #[cfg(windows)]
+        if let Screen::Open(app) = &mut self.screen && self.menu.take_search_request() {
+            app.request_title_search();
+        }
         match &mut self.screen {
             Screen::Locked(gate) => if let Some(vault) = gate.show(ctx) {
                 self.screen = Screen::Open(Box::new(Workspace::new(vault)));
@@ -185,7 +191,10 @@ fn main() -> eframe::Result<()> {
     };
     let result = eframe::run_native("Snepit", options, Box::new(|cc| {
         install_fonts(&cc.egui_ctx);
-        Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu: menu::Menu::configured(&cc.egui_ctx) }))
+        let menu = menu::Menu::configured(&cc.egui_ctx);
+        #[cfg(windows)]
+        let menu = { let mut menu = menu; menu.tray = tray::Tray::new(cc); menu };
+        Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu }))
     }));
     #[cfg(windows)]
     if let Err(error) = &result {

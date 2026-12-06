@@ -191,6 +191,24 @@ fn begin_fill(ctx: &Context, app: &mut Workspace, body: &str, via_menu: bool) {
 }
 
 #[test]
+fn restore_focus_waits_for_editor_then_targets_title_search() -> Result<()> {
+    let (_temp, vault) = vault_fixture()?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    app.create(false, None);
+    app.request_title_search();
+    frame(&ctx, &mut app, vec![]);
+    assert!(app.editor.is_some() && app.focus_title);
+    app.finish(Action::Park)?;
+    frame(&ctx, &mut app, vec![]);
+    assert!(ctx.memory(|m| m.has_focus(egui::Id::new("title search"))));
+    frame(&ctx, &mut app, vec![Event::Text("needle".into())]);
+    assert_eq!(app.filter.title, "needle");
+    assert!(!app.focus_title);
+    Ok(())
+}
+
+#[test]
 fn fill_previews_then_saves_and_copies_only_on_confirmation() -> Result<()> {
     use PointerButton::Primary;
     let (_temp, mut vault) = vault_fixture()?;

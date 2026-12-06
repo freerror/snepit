@@ -5,6 +5,8 @@ use snepit::Vault;
 
 #[derive(Default)]
 pub struct Menu {
+    #[cfg(windows)]
+    pub tray: super::tray::Tray,
     scheme: Option<snepit::appearance::Scheme>,
     field: Option<Id>,
     clipboard_focus: Option<Id>,
@@ -20,6 +22,11 @@ enum Help {
 }
 
 impl Menu {
+    #[cfg(windows)]
+    pub fn take_search_request(&self) -> bool {
+        self.help.is_none() && self.export.is_none() && self.tray.take_search_request()
+    }
+
     pub fn configured(ctx: &Context) -> Self {
         use snepit::appearance::{Mode, THEMES};
         let scheme = THEMES.scheme;
@@ -116,7 +123,11 @@ impl Menu {
             }
         });
         ui.menu_button("Edit", |ui| self.clipboard(ui));
-        ui.menu_button("View", |ui| super::theme::picker(ui, &mut self.scheme));
+        ui.menu_button("View", |ui| {
+            super::theme::picker(ui, &mut self.scheme);
+            #[cfg(windows)]
+            { ui.separator(); self.tray.menu(ui); }
+        });
         ui.menu_button("Help", |ui| {
             for (page, label) in [
                 (Help::Shortcuts, "Shortcuts"),

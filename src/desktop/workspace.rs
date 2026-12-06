@@ -14,6 +14,7 @@ pub struct Workspace {
     tags: String,
     selected: Option<Id>,
     sidebar_project: bool,
+    focus_title: bool,
     editor: Option<Editor>,
     fill: Option<super::fill::Fill>,
     discard: bool,
@@ -25,10 +26,13 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            sidebar_project: false, editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
+            sidebar_project: false, focus_title: false, editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
+
+    #[cfg(any(windows, test))]
+    pub fn request_title_search(&mut self) { self.focus_title = true; }
 
     fn edit(&mut self, doc: Draft) {
         if self.vault.collection().draft.is_some() { self.message = "Resume or discard the parked draft first.".into(); return; }
@@ -144,7 +148,12 @@ impl Workspace {
         });
         egui::TopBottomPanel::top("search").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.filter.title).hint_text("Find title").desired_width(145.0));
+                let title = ui.add(egui::TextEdit::singleline(&mut self.filter.title).id(egui::Id::new("title search")).hint_text("Find title").desired_width(145.0));
+                if self.focus_title && self.pending_archive.is_none() && !self.history.modal_open() {
+                    self.history.focused = false;
+                    title.request_focus();
+                    self.focus_title = false;
+                }
                 ui.add(egui::TextEdit::singleline(&mut self.filter.content).hint_text("Find content").desired_width(145.0));
                 if ui.add(egui::TextEdit::singleline(&mut self.tags).hint_text("Filter tags (a, b)").desired_width(125.0)).changed() { self.filter.tags = parse_tags(&self.tags); }
                 if ui.checkbox(&mut self.filter.archived, "Archived").changed() {

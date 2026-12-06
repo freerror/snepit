@@ -2979,6 +2979,7 @@ dependencies = [
  "known-folders",
  "ratatui",
  "ratatui-textarea",
+ "raw-window-handle",
  "rpassword",
  "rusqlite",
  "rustix 1.1.6",
