@@ -96,7 +96,7 @@ impl Workspace {
 
     fn sidebar(&mut self, ui: &mut egui::Ui) -> (Vec<Id>, bool) {
         self.focus_on_click(ui, Pane::Sidebar);
-        ui.heading(if self.pane == Pane::Sidebar { "Contexts (focused)" } else { "Contexts" });
+        ui.heading("Contexts");
         let mut menu_open = false;
         egui::ScrollArea::vertical().id_salt("contexts").max_height(ui.available_height() * 0.4).show(ui, |ui| {
             menu_open |= self.context_row(ui, None);
@@ -213,7 +213,8 @@ impl Workspace {
                 if ui.button("Discard… [Shift+X]").clicked() { self.confirmation = Some(DestructiveAction::DiscardDraft); }
             }); });
         }
-        let (projects, sidebar_menu_open) = egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| self.sidebar(ui)).inner;
+        let sidebar = egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| self.sidebar(ui));
+        let (projects, sidebar_menu_open) = sidebar.inner;
         egui::TopBottomPanel::top("search").show(ctx, |ui| {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal_wrapped(|ui| {
@@ -240,10 +241,10 @@ impl Workspace {
         if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
         let mut snippet_menu_open = false;
         let width = ctx.style().spacing.text_edit_width;
-        egui::SidePanel::right("properties").default_width(width).max_width(width).show(ctx, |ui| self.properties_panel(ui));
-        egui::CentralPanel::default().show(ctx, |ui| {
+        let properties = egui::SidePanel::right("properties").default_width(width).max_width(width).show(ctx, |ui| self.properties_panel(ui));
+        let snippets = egui::CentralPanel::default().show(ctx, |ui| {
             self.focus_on_click(ui, Pane::Snippets);
-            ui.horizontal(|ui| { ui.heading(format!("Snippets ({}){}", ids.len(), if self.pane == Pane::Snippets { " · focused" } else { "" })); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
+            ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -254,6 +255,14 @@ impl Workspace {
             });
         });
         if self.context_editor.is_none() && !sidebar_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids, &projects); }
+        // Paint after navigation so a click or shortcut moves the outline in this frame.
+        let active = match self.pane {
+            Pane::Sidebar => sidebar.response,
+            Pane::Snippets => snippets.response,
+            Pane::History => properties.response,
+        };
+        let stroke = egui::Stroke::new(2.0_f32, ctx.style().visuals.hyperlink_color);
+        ctx.layer_painter(active.layer_id).rect_stroke(active.interact_rect, 0, stroke, egui::StrokeKind::Inside);
         if let Some(action) = self.confirmation { action.show(ctx, self); return; }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
@@ -346,7 +355,7 @@ impl Workspace {
         // Keep the dragged width even when the empty-state label is the only content.
         ui.set_min_width(ui.available_width());
         self.focus_on_click(ui, Pane::History);
-        ui.heading(if self.pane == Pane::History { "Properties (focused)" } else { "Properties" });
+        ui.heading("Properties");
         let Some(id) = self.selected else { ui.weak("Select a snippet."); return };
         egui::ScrollArea::vertical().id_salt("metadata").max_height(ui.available_height() * 0.4).show(ui, |ui| {
             self.properties(ui, id);

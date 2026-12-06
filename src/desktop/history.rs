@@ -124,11 +124,7 @@ impl History {
         {
             self.error = Some(format!("Could not load history: {e:#}"));
         }
-        ui.heading(if focused {
-            "History (focused)"
-        } else {
-            "History (H)"
-        });
+        ui.heading("History (H)");
         if let Some(error) = &self.error {
             ui.label(error);
             if ui.button("Retry").clicked() {

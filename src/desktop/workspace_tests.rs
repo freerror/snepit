@@ -524,6 +524,53 @@ fn context_menu_edits_the_clicked_filter_and_validates_new_contexts() -> Result<
 }
 
 #[test]
+fn themed_border_tracks_the_active_pane_without_changing_headings() -> Result<()> {
+    let (_temp, vault) = vault_fixture()?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    crate::theme::apply(&ctx, Some(snepit::appearance::Scheme::Plum));
+    let check = |out: FullOutput, heading: &str| {
+        let stroke = egui::Stroke::new(2.0_f32, ctx.style().visuals.hyperlink_color);
+        let mut borders = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke == stroke && r.rect.height() > 300.0 => Some(r.rect),
+            _ => None,
+        });
+        let border = borders.next().expect("missing pane border");
+        assert!(borders.next().is_none(), "more than one pane outlined");
+        for title in ["Contexts", "Snippets (0)", "Properties"] {
+            let center = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == title => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .expect("pane heading changed with focus");
+            assert_eq!(border.contains(center), title == heading);
+        }
+    };
+    for mode in [egui::Theme::Light, egui::Theme::Dark] {
+        ctx.set_theme(mode);
+        let out = click_nth(&ctx, &mut app, "All projects", 0, PointerButton::Primary);
+        check(out, "Contexts");
+        for heading in ["Snippets (0)", "Properties"] {
+            let key = |pressed| Event::Key {
+                key: Key::ArrowRight,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            check(frame(&ctx, &mut app, vec![key(true)]), heading);
+            frame(&ctx, &mut app, vec![key(false)]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
     let (mut project, mut first, mut last) = (0, 0, 0);
