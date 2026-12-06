@@ -177,7 +177,9 @@ fn install_fonts(ctx: &egui::Context) {
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1110.0, 710.0]).with_min_inner_size([850.0, 500.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icons/snepit.png")).expect("valid bundled window icon"))
+            .with_inner_size([1110.0, 710.0]).with_min_inner_size([850.0, 500.0]),
         ..Default::default()
     };
     #[cfg(windows)]
