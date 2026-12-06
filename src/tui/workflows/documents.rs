@@ -92,17 +92,7 @@ impl App {
     }
 
     pub fn create_context(&mut self) {
-        self.editor(
-            Document::Context(
-                None,
-                Context {
-                    name: String::new(),
-                    tags: Default::default(),
-                },
-            ),
-            false,
-            false,
-        );
+        self.editor(Document::Context(None, Context::default()), false, false);
     }
 
     pub fn scratch(&mut self) {
@@ -149,14 +139,8 @@ impl App {
         match document {
             Document::Item(draft) => self.save_item(draft),
             Document::Context(index, context) => {
-                self.vault.update(|data| {
-                    if let Some(i) = index {
-                        data.contexts[i] = context;
-                    } else {
-                        data.contexts.push(context);
-                    }
-                    Ok(())
-                })?;
+                self.vault
+                    .update(|data| data.save_context(index, context))?;
                 self.after_save("Context saved");
                 Ok(())
             }

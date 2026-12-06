@@ -50,7 +50,7 @@ pub struct Snippet {
     pub modified: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
     pub name: String,
     pub tags: BTreeSet<String>,
@@ -309,6 +309,18 @@ impl Collection {
             id.is_none_or(|id| self.projects.contains_key(&id)),
             "Project does not exist"
         );
+        Ok(())
+    }
+
+    pub fn save_context(&mut self, index: Option<usize>, context: Context) -> Result<()> {
+        if let Some(i) = index {
+            *self
+                .contexts
+                .get_mut(i)
+                .ok_or_else(|| anyhow::anyhow!("Context no longer exists"))? = context;
+        } else {
+            self.contexts.push(context);
+        }
         Ok(())
     }
 

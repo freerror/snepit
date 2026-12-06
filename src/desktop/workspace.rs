@@ -1,4 +1,4 @@
-use super::{editor::{Action, Editor}, history::History, menu::command, rows};
+use super::{editor::{Action, ContextEditor, Editor}, history::History, menu::command, rows};
 use super::fill::Output;
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
@@ -17,6 +17,7 @@ pub struct Workspace {
     sidebar_project: bool,
     focus_title: bool,
     editor: Option<Editor>,
+    context_editor: Option<ContextEditor>,
     fill: Option<super::fill::Fill>,
     discard: bool,
     pending_archive: Option<(Id, bool)>,
@@ -29,7 +30,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { #[cfg(windows)] type_request: None, vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            sidebar_project: false, focus_title: false, editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
+            sidebar_project: false, focus_title: false, editor: None, context_editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -78,6 +79,22 @@ impl Workspace {
         Ok(())
     }
 
+    fn context_row(&mut self, ui: &mut egui::Ui, index: Option<usize>) -> bool {
+        let contexts = &self.vault.collection().contexts;
+        let name = index.map_or("All contexts", |i| contexts[i].name.as_str());
+        let row = rows::value(ui, &mut self.filter.context, index, name)
+            .on_hover_text("Right-click for context actions");
+        if row.clicked() { self.sidebar_project = false; }
+        row.context_menu(|ui| {
+            if command(ui, "New context [a]", Modifiers::NONE, Key::A) {
+                self.context_editor = Some(ContextEditor::new(None));
+            }
+            if let Some(i) = index && command(ui, "Edit context [e]", Modifiers::NONE, Key::E) {
+                self.context_editor = Some(ContextEditor::new(Some((i, &contexts[i]))));
+            }
+        }).is_some()
+    }
+
     // A secondary click targets this row without changing the active snippet filter.
     fn project_row(&mut self, ui: &mut egui::Ui, id: Option<Id>, title: &str) -> bool {
         let row = rows::value(ui, &mut self.filter.project, id, title)
@@ -119,6 +136,10 @@ impl Workspace {
         egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
             ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
         });
+        if let Some(form) = &mut self.context_editor {
+            if form.show(ctx, &mut self.vault) { self.context_editor = None; }
+            return;
+        }
         if self.show_fill(ctx) { return; }
         if let Some(editor) = &mut self.editor {
             let action = editor.show(ctx);
@@ -143,21 +164,23 @@ impl Workspace {
                 }
             }); });
         }
-        let mut project_menu_open = false;
+        let mut sidebar_menu_open = false;
         egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| {
             ui.heading("Contexts");
-            if rows::value(ui, &mut self.filter.context, None, "All contexts").clicked() { self.sidebar_project = false; }
-            for (i, c) in self.vault.collection().contexts.iter().enumerate() {
-                if rows::value(ui, &mut self.filter.context, Some(i), &c.name).clicked() { self.sidebar_project = false; }
-            }
+            egui::ScrollArea::vertical().id_salt("contexts").max_height(ui.available_height() * 0.4).show(ui, |ui| {
+                sidebar_menu_open |= self.context_row(ui, None);
+                for i in 0..self.vault.collection().contexts.len() {
+                    sidebar_menu_open |= self.context_row(ui, Some(i));
+                }
+            });
             ui.separator();
             ui.heading("Projects");
             ui.add(egui::TextEdit::singleline(&mut self.projects).hint_text("Find project"));
-            project_menu_open |= self.project_row(ui, None, "All projects");
+            sidebar_menu_open |= self.project_row(ui, None, "All projects");
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for id in self.filter.projects(self.vault.collection(), &self.projects) {
                     let path = self.vault.collection().project_path(id);
-                    project_menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(id), &path)).inner;
+                    sidebar_menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(id), &path)).inner;
                 }
             });
         });
@@ -198,7 +221,7 @@ impl Workspace {
                 }
             });
         });
-        if !project_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids); }
+        if self.context_editor.is_none() && !sidebar_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids); }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),

@@ -1,3 +1,6 @@
+mod context;
+pub use context::ContextEditor;
+
 use super::code;
 use eframe::egui::{self, Key};
 use snepit::model::{Draft, parse_tags};

@@ -477,6 +477,52 @@ fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<(
 }
 
 #[test]
+fn context_menu_edits_the_clicked_filter_and_validates_new_contexts() -> Result<()> {
+    use PointerButton::{Primary, Secondary};
+    let (_temp, vault) = vault_fixture()?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    let type_in = |app: &mut Workspace, field: &str, text: &str| {
+        frame(&ctx, app, vec![]);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new(field)));
+        frame(&ctx, app, vec![Event::Text(text.into())]);
+    };
+    click(&ctx, &mut app, "Home", Primary);
+    click(&ctx, &mut app, "Work", Secondary);
+    click(&ctx, &mut app, "Edit context [e]", Primary);
+    type_in(&mut app, "Context name", " Team");
+    click(&ctx, &mut app, "Save (Ctrl+S)", Primary);
+    assert_eq!(app.filter.context, Some(0));
+    assert_eq!(app.vault.collection().contexts[1].name, "Work Team");
+
+    click(&ctx, &mut app, "All contexts", Secondary);
+    click(&ctx, &mut app, "New context [a]", Primary);
+    type_in(&mut app, "Context name", "Lab");
+    click(&ctx, &mut app, "Save (Ctrl+S)", Primary);
+    assert!(app.context_editor.is_some()); // missing tags: keep the form for correction
+    assert_eq!(app.vault.collection().contexts.len(), 2);
+    type_in(
+        &mut app,
+        "Required tags (comma-separated)",
+        "research, home, research",
+    );
+    click(&ctx, &mut app, "Save (Ctrl+S)", Primary);
+    assert_eq!(
+        app.vault.collection().contexts[2].tags,
+        parse_tags("home, research")
+    );
+    assert_eq!(app.filter.context, Some(0));
+
+    click(&ctx, &mut app, "Lab", Secondary);
+    click(&ctx, &mut app, "Edit context [e]", Primary);
+    type_in(&mut app, "Context name", " unwanted edit");
+    click(&ctx, &mut app, "Cancel (Esc)", Primary);
+    assert!(app.context_editor.is_none());
+    assert_eq!(app.vault.collection().contexts[2].name, "Lab");
+    Ok(())
+}
+
+#[test]
 fn project_menus_target_the_clicked_row_without_changing_the_filter() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
