@@ -649,7 +649,7 @@ fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -
             &ctx,
             &mut app,
             if confirm {
-                "Confirm [y]"
+                "Delete project [Y]"
             } else {
                 "Cancel [Esc]"
             },
@@ -688,6 +688,100 @@ fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -
     let item = &app.vault.collection().snippets[&snippet];
     assert!(item.archived && item.project == Some(child));
     assert_eq!(app.vault.deleted_projects().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn destructive_prompts_center_over_the_workspace_and_own_keyboard_input() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    let mut project = 0;
+    vault.update(|c| {
+        project = c.add_project(Project {
+            title: "Saved project".into(),
+            ..Default::default()
+        });
+        c.draft = Some(Draft::Project(
+            Some(project),
+            Project {
+                title: "Parked edit".into(),
+                ..Default::default()
+            },
+        ));
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    let bounds = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960., 640.));
+    let key = |app: &mut Workspace, key, modifiers| {
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(bounds),
+                modifiers,
+                events: vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        );
+    };
+    let check_card = |app: &mut Workspace, heading, subject| {
+        frame(&ctx, app, vec![]);
+        let out = frame(&ctx, app, vec![]);
+        let card = egui::AreaState::load(&ctx, "destructive confirmation".into())
+            .unwrap()
+            .rect();
+        assert!(bounds.contains_rect(card) && card.center().distance(bounds.center()) < 1.0);
+        for text in [heading, subject, "All projects"] {
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == text)),
+                "missing {text}"
+            );
+        }
+    };
+    click(&ctx, &mut app, "Saved project", PointerButton::Primary);
+    for cancel in [Key::Escape, Key::N, Key::Enter] {
+        key(&mut app, Key::D, Modifiers::SHIFT);
+        assert!(app.confirmation.is_some(), "Shift+D before {cancel:?}");
+        check_card(&mut app, "Delete project?", "Saved project");
+        key(&mut app, Key::L, Modifiers::NONE);
+        assert_eq!(app.pane, Pane::Sidebar);
+        key(&mut app, cancel, Modifiers::NONE);
+        assert!(
+            app.confirmation.is_none() && app.vault.collection().projects.contains_key(&project)
+        );
+        frame(&ctx, &mut app, vec![]);
+    }
+    click(&ctx, &mut app, "Discard… [Shift+X]", PointerButton::Primary);
+    check_card(&mut app, "Discard parked draft?", "Project: Parked edit");
+    // Clicking the dimmed Resume button cancels, without opening the editor or discarding.
+    click(&ctx, &mut app, "Resume", PointerButton::Primary);
+    assert!(
+        app.confirmation.is_none()
+            && app.editor.is_none()
+            && app.vault.collection().draft.is_some()
+    );
+    frame(&ctx, &mut app, vec![]);
+    key(&mut app, Key::X, Modifiers::SHIFT);
+    check_card(&mut app, "Discard parked draft?", "Project: Parked edit");
+    key(&mut app, Key::Tab, Modifiers::NONE);
+    key(&mut app, Key::Enter, Modifiers::NONE);
+    assert!(app.confirmation.is_none() && app.vault.collection().draft.is_none());
+    assert_eq!(
+        app.vault.collection().projects[&project].title,
+        "Saved project"
+    );
+    click(&ctx, &mut app, "Saved project", PointerButton::Primary);
+    key(&mut app, Key::D, Modifiers::SHIFT);
+    check_card(&mut app, "Delete project?", "Saved project");
+    key(&mut app, Key::Y, Modifiers::NONE);
+    assert!(app.confirmation.is_none() && app.vault.collection().projects.is_empty());
     Ok(())
 }
 

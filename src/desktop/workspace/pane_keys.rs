@@ -39,7 +39,7 @@ impl Workspace {
         if self.editor.is_some()
             || self.fill.is_some()
             || self.project_dialog.is_some()
-            || self.pending_archive.is_some()
+            || self.confirmation_open()
             || self.history.modal_open()
             || ctx.is_context_menu_open()
             || ctx.memory(|m| m.any_popup_open())
@@ -60,6 +60,10 @@ impl Workspace {
         }
         if ctx.wants_keyboard_input() || self.widget_had_focus {
             self.pending_g = false;
+            return;
+        }
+        if self.vault.collection().draft.is_some() && pressed(ctx, Modifiers::SHIFT, Key::X) {
+            self.confirmation = Some(DestructiveAction::DiscardDraft);
             return;
         }
         if key(Key::H) || key(Key::ArrowLeft) {

@@ -73,7 +73,6 @@ impl ProjectDialog {
 }
 
 pub(super) enum Change {
-    Delete(Id),
     Recover(Id),
     Archive(Id, bool),
 }
@@ -82,11 +81,6 @@ impl Change {
     fn prompt(&self, vault: &Vault) -> (&'static str, String, &'static str) {
         let data = vault.collection();
         match *self {
-            Self::Delete(id) => (
-                "Delete project?",
-                data.project_path(id),
-                "This removes the project, its subprojects and their snippets from the live vault. Recover them later from All projects.",
-            ),
             Self::Recover(id) => (
                 "Recover project?",
                 vault
@@ -110,10 +104,6 @@ impl Change {
 
     fn apply(self, vault: &mut Vault) -> Result<&'static str> {
         match self {
-            Self::Delete(id) => {
-                vault.delete_project(id)?;
-                Ok("Project deleted. Right-click All projects to recover it and its contents.")
-            }
             Self::Recover(id) => {
                 vault.recover_project(id)?;
                 Ok("Project and its contents recovered from history.")
@@ -247,7 +237,10 @@ impl Workspace {
                 return;
             }
             Preview(id) => ProjectDialog::Preview(id),
-            Delete(id) => ProjectDialog::Confirm(Change::Delete(id)),
+            Delete(id) => {
+                self.confirmation = Some(DestructiveAction::DeleteProject(id));
+                return;
+            }
             Archive(id) => ProjectDialog::archive(&self.vault, id),
             Move(id) => ProjectDialog::Pick(Picker::new(self, Some(id))),
             Recover => ProjectDialog::Pick(Picker::new(self, None)),
@@ -338,7 +331,7 @@ impl Workspace {
         }
     }
 
-    fn project_changed(&mut self, message: &str) {
+    pub(super) fn project_changed(&mut self, message: &str) {
         self.sync_project_scope();
         self.history.invalidate();
         self.message = message.into();

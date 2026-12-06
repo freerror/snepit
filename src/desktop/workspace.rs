@@ -1,7 +1,9 @@
 use super::{editor::{Action, ContextEditor, Editor}, history::History, menu::command, rows};
 use super::{fill::Output, navigation::{Nav, Pane, navigate, pressed}};
+mod confirmation;
 mod pane_keys;
 mod projects;
+use confirmation::DestructiveAction;
 use projects::{ProjectAction, ProjectDialog};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
@@ -26,7 +28,7 @@ pub struct Workspace {
     editor: Option<Editor>,
     context_editor: Option<ContextEditor>,
     fill: Option<super::fill::Fill>,
-    discard: bool,
+    confirmation: Option<DestructiveAction>,
     project_dialog: Option<ProjectDialog>,
     pending_archive: Option<(Id, bool)>,
     pub(super) message: String,
@@ -38,7 +40,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { #[cfg(windows)] type_request: None, vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, discard: false, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
+            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -207,15 +209,8 @@ impl Workspace {
         if self.vault.collection().draft.is_some() {
             egui::TopBottomPanel::top("draft").show(ctx, |ui| { ui.horizontal(|ui| {
                 ui.label("Parked editor draft");
-                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(Editor::resume); self.discard = false; }
-                if !self.discard { if ui.button("Discard…").clicked() { self.discard = true; } }
-                else {
-                    if ui.button("Confirm discard").clicked() {
-                        if let Err(e) = self.vault.update(|c| { c.draft = None; Ok(()) }) { self.message = format!("{e:#}"); }
-                        self.discard = false;
-                    }
-                    if ui.button("Keep").clicked() { self.discard = false; }
-                }
+                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(Editor::resume); }
+                if ui.button("Discard… [Shift+X]").clicked() { self.confirmation = Some(DestructiveAction::DiscardDraft); }
             }); });
         }
         let (projects, sidebar_menu_open) = egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| self.sidebar(ui)).inner;
@@ -223,7 +218,7 @@ impl Workspace {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal_wrapped(|ui| {
                 let title = ui.add(egui::TextEdit::singleline(&mut self.filter.title).id(egui::Id::new("title search")).hint_text("Find title").desired_width(145.0));
-                if self.focus_title && self.pending_archive.is_none() && !self.history.modal_open() {
+                if self.focus_title && !self.confirmation_open() && !self.history.modal_open() {
                     self.pane = Pane::Snippets;
                     title.request_focus();
                     self.focus_title = false;
@@ -259,6 +254,7 @@ impl Workspace {
             });
         });
         if self.context_editor.is_none() && !sidebar_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids, &projects); }
+        if let Some(action) = self.confirmation { action.show(ctx, self); return; }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
@@ -357,7 +353,7 @@ impl Workspace {
         });
         ui.separator();
         egui::ScrollArea::vertical().id_salt("revisions").show(ui, |ui| {
-            if let Err(e) = self.history.panel(ui, &self.vault, id, self.pane == Pane::History && self.pending_archive.is_none()) { self.message = format!("{e:#}"); }
+            if let Err(e) = self.history.panel(ui, &self.vault, id, self.pane == Pane::History && !self.confirmation_open()) { self.message = format!("{e:#}"); }
         });
     }
 
@@ -370,6 +366,8 @@ impl Workspace {
         ui.label(format!("{} · {}", item.status.label(), item.tags.iter().cloned().collect::<Vec<_>>().join(", ")));
         if !item.notes.is_empty() { ui.label(&item.notes); }
     }
+
+    fn confirmation_open(&self) -> bool { self.confirmation.is_some() || self.pending_archive.is_some() }
 
     fn sync_project_scope(&mut self) {
         self.filter.retain_visible_project(self.vault.collection());
