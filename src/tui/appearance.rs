@@ -6,7 +6,17 @@ use ratatui::{
     style::{Color, Modifier, Style},
     widgets::{Block, Paragraph},
 };
-use snepit::appearance::Scheme;
+use snepit::appearance::{Mode, Scheme, THEMES};
+
+pub fn terminal_mode() -> Mode {
+    THEMES.mode.unwrap_or_else(|| {
+        let colors = std::env::var("COLORFGBG").unwrap_or_default();
+        match colors.rsplit(';').next().and_then(|n| n.parse::<u8>().ok()) {
+            Some(7 | 9..=15 | 231 | 244..=255) => Mode::Light,
+            _ => Mode::Dark,
+        }
+    })
+}
 
 impl App {
     pub fn next_theme(&mut self) {
@@ -23,25 +33,31 @@ impl App {
 
 /// Resolve the terminal's default, focus and selection colors after widget layout.
 /// Leave explicit widget styles and the user's terminal defaults alone in Terminal mode.
-pub fn tint(buffer: &mut Buffer, scheme: Option<Scheme>) {
+pub fn tint(buffer: &mut Buffer, scheme: Option<Scheme>, mode: Mode) {
     let Some(scheme) = scheme else {
         return;
     };
-    let p = scheme.palette();
+    let accent = Color::from(THEMES.accent(scheme, mode));
+    let (canvas, ink) = match mode {
+        Mode::Dark => ([27; 3], [225; 3]),
+        Mode::Light => ([248; 3], [32; 3]),
+    };
+    let selection = Color::from(mode.selection());
     for c in &mut buffer.content {
         c.fg = match c.fg {
-            Color::Reset => p.ink.into(),
-            Color::Cyan => p.accent.into(),
+            _ if c.bg == Color::Blue => accent,
+            Color::Reset => ink.into(),
+            Color::Cyan => accent,
             color => color,
         };
         c.bg = match c.bg {
-            Color::Reset => p.canvas.into(),
-            Color::Blue => p.selection.into(),
+            Color::Reset => canvas.into(),
+            Color::Blue => selection,
             color => color,
         };
         if c.modifier.contains(Modifier::REVERSED) {
-            c.fg = p.selection.into();
-            c.bg = p.ink.into();
+            c.fg = selection;
+            c.bg = accent;
         }
     }
 }
@@ -56,8 +72,10 @@ pub fn copied(frame: &mut Frame<'_>, app: &App) {
         h,
     );
     let (bg, fg) = app.scheme.map_or((Color::Blue, Color::White), |s| {
-        let p = s.palette();
-        (p.selection.into(), p.ink.into())
+        (
+            app.theme_mode.selection().into(),
+            THEMES.accent(s, app.theme_mode).into(),
+        )
     });
     let style = Style::default().bg(bg).fg(fg).add_modifier(Modifier::BOLD);
     frame.render_widget(ratatui::widgets::Clear, rect);

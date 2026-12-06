@@ -192,7 +192,7 @@ fn main() -> eframe::Result<()> {
     };
     let result = eframe::run_native("Snepit", options, Box::new(|cc| {
         install_fonts(&cc.egui_ctx);
-        Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu: menu::Menu::default() }))
+        Ok(Box::new(Desktop { screen: Screen::Locked(Gate::default()), menu: menu::Menu::configured(&cc.egui_ctx) }))
     }));
     #[cfg(windows)]
     if let Err(error) = &result {

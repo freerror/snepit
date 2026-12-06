@@ -20,6 +20,16 @@ enum Help {
 }
 
 impl Menu {
+    pub fn configured(ctx: &Context) -> Self {
+        use snepit::appearance::{Mode, THEMES};
+        let scheme = THEMES.scheme;
+        super::theme::apply(ctx, scheme);
+        if let Some(mode) = THEMES.mode {
+            ctx.set_theme(match mode { Mode::Dark => egui::Theme::Dark, Mode::Light => egui::Theme::Light });
+        }
+        Self { scheme, ..Self::default() }
+    }
+
     pub fn show(&mut self, ctx: &Context, vault: Option<&Vault>) {
         if let Some(id) = self.clipboard_focus.take() {
             ctx.memory_mut(|m| m.request_focus(id));

@@ -56,7 +56,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         app.copy_button = draw_copy(frame, app.lists[1]);
     }
     app.pointer.highlight(frame.buffer_mut());
-    super::appearance::tint(frame.buffer_mut(), app.scheme);
+    super::appearance::tint(frame.buffer_mut(), app.scheme, app.theme_mode);
 }
 
 /// Draw on the top border, leaving its right corner intact. Only the label is clickable.

@@ -1,40 +1,42 @@
-use eframe::egui::{Color32, Theme, Ui, Visuals};
-use snepit::appearance::Scheme;
+use eframe::egui::{Color32, Context, Theme, Ui, Visuals};
+use snepit::appearance::{Mode, Scheme, THEMES};
+
+pub fn apply(ctx: &Context, scheme: Option<Scheme>) {
+    for (theme, mode, mut v) in [
+        (Theme::Dark, Mode::Dark, Visuals::dark()),
+        (Theme::Light, Mode::Light, Visuals::light()),
+    ] {
+        if let Some(scheme) = scheme {
+            let color = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+            let accent = color(THEMES.accent(scheme, mode));
+            v.hyperlink_color = accent;
+            v.widgets.hovered.fg_stroke.color = accent;
+            v.widgets.active.bg_stroke.color = accent;
+            v.text_cursor.stroke.color = accent;
+            v.selection.stroke.color = accent;
+            v.selection.bg_fill = color(mode.selection());
+        }
+        ctx.set_visuals_of(theme, v);
+    }
+}
 
 pub fn picker(ui: &mut Ui, current: &mut Option<Scheme>) {
-    let color = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
     for (theme, label) in [(Theme::Dark, "Dark mode"), (Theme::Light, "Light mode")] {
         if ui
-            .selectable_label(current.is_none() && ui.ctx().theme() == theme, label)
+            .selectable_label(ui.ctx().theme() == theme, label)
             .clicked()
         {
-            *current = None;
-            ui.ctx().set_visuals_of(Theme::Dark, Visuals::dark());
             ui.ctx().set_theme(theme);
             ui.close_menu();
         }
     }
     ui.separator();
-    for scheme in Scheme::ALL {
+    for scheme in std::iter::once(None).chain(Scheme::ALL.map(Some)) {
         if ui
-            .selectable_label(*current == Some(scheme), scheme.name())
+            .selectable_value(current, scheme, scheme.map_or("Default", Scheme::name))
             .clicked()
         {
-            let p = scheme.palette();
-            let mut v = Visuals::dark();
-            v.panel_fill = color(p.canvas);
-            v.window_fill = color(p.panel);
-            v.widgets.noninteractive.bg_fill = color(p.panel);
-            v.widgets.noninteractive.fg_stroke.color = color(p.ink);
-            v.widgets.inactive.weak_bg_fill = color(p.panel);
-            v.widgets.hovered.weak_bg_fill = color(p.selection);
-            v.widgets.active.bg_stroke.color = color(p.accent);
-            v.selection.bg_fill = color(p.selection);
-            v.selection.stroke.color = color(p.ink);
-            v.hyperlink_color = color(p.accent);
-            ui.ctx().set_visuals_of(Theme::Dark, v);
-            ui.ctx().set_theme(Theme::Dark);
-            *current = Some(scheme);
+            apply(ui.ctx(), scheme);
             ui.close_menu();
         }
     }

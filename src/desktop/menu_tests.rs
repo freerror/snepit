@@ -103,24 +103,38 @@ fn edit_menu_targets_the_original_field_and_selection() {
 #[test]
 fn view_switches_theme_and_escape_only_closes_help_or_menu() {
     let mut screen = Screen::default();
-    for scheme in snepit::appearance::Scheme::ALL {
+    use snepit::appearance::{Mode, Scheme, THEMES};
+    for scheme in Scheme::ALL {
+        screen.click("View");
+        screen.click("Light mode");
         screen.click("View");
         screen.click(scheme.name());
-        let [r, g, b] = scheme.palette().canvas;
-        assert_eq!(
-            screen.ctx.style().visuals.panel_fill,
-            egui::Color32::from_rgb(r, g, b)
-        );
+        for (theme, mode) in [(Theme::Light, Mode::Light), (Theme::Dark, Mode::Dark)] {
+            if theme == Theme::Dark {
+                screen.click("View");
+                screen.click("Dark mode");
+            }
+            assert_eq!(screen.ctx.theme(), theme);
+            let style = screen.ctx.style();
+            let v = &style.visuals;
+            let [r, g, b] = THEMES.accent(scheme, mode);
+            assert_eq!(v.hyperlink_color, egui::Color32::from_rgb(r, g, b));
+            for surface in [
+                v.panel_fill,
+                v.window_fill,
+                v.extreme_bg_color,
+                v.code_bg_color,
+                v.selection.bg_fill,
+            ] {
+                assert!(surface.r() == surface.g() && surface.g() == surface.b());
+            }
+        }
     }
     screen.click("View");
-    screen.click("Light mode");
-    assert_eq!(screen.ctx.theme(), Theme::Light);
-    screen.click("View");
-    screen.click("Dark mode");
-    assert_eq!(screen.ctx.theme(), Theme::Dark);
+    screen.click("Default");
     assert_eq!(
-        screen.ctx.style().visuals.panel_fill,
-        egui::Visuals::dark().panel_fill
+        screen.ctx.style().visuals.hyperlink_color,
+        egui::Visuals::dark().hyperlink_color
     );
     screen.click("Help");
     screen.click("Shortcuts");

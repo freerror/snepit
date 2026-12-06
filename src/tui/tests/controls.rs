@@ -97,7 +97,7 @@ fn screen(app: &mut App, width: u16) -> Result<Buffer> {
 #[test]
 fn themes_and_copy_flash_leave_terminal_hit_targets_intact() -> Result<()> {
     use ratatui::style::{Color, Modifier};
-    use snepit::appearance::Scheme;
+    use snepit::appearance::{Mode, Scheme, THEMES};
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     create_snippet(&mut app, "Example", "text");
@@ -106,16 +106,20 @@ fn themes_and_copy_flash_leave_terminal_hit_targets_intact() -> Result<()> {
     let pos = button(&standard).unwrap();
     for scheme in Scheme::ALL {
         press(&mut app, "T");
-        terminal.draw(|f| {
-            view::draw(f, &mut app);
-            super::super::appearance::copied(f, &app);
-        })?;
-        let buf = terminal.backend().buffer();
-        assert_eq!(buf[(0, 0)].bg, Color::from(scheme.palette().canvas));
-        assert_eq!(button(buf), Some(pos));
-        assert!(buf[pos].modifier.contains(Modifier::REVERSED));
-        let center: String = (27..33).map(|x| buf[(x, 9)].symbol()).collect();
-        assert_eq!(center, "Copied");
+        for mode in [Mode::Light, Mode::Dark] {
+            app.theme_mode = mode;
+            terminal.draw(|f| {
+                view::draw(f, &mut app);
+                super::super::appearance::copied(f, &app);
+            })?;
+            let buf = terminal.backend().buffer();
+            assert!(matches!(buf[(0, 0)].bg, Color::Rgb(r,g,b) if r == g && g == b));
+            assert_eq!(button(buf), Some(pos));
+            assert_eq!(buf[pos].fg, Color::from(THEMES.accent(scheme, mode)));
+            assert!(buf[pos].modifier.contains(Modifier::REVERSED));
+            let center: String = (27..33).map(|x| buf[(x, 9)].symbol()).collect();
+            assert_eq!(center, "Copied");
+        }
     }
     press(&mut app, "T");
     assert_eq!(screen(&mut app, 60)?[(0, 0)].bg, standard[(0, 0)].bg);
