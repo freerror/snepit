@@ -9,18 +9,20 @@ mod history;
 mod menu;
 mod rows;
 mod theme;
+mod vault_location;
 mod workspace;
 #[cfg(windows)]
 mod tray;
 
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
-use snepit::{local_vault_path as default_vault_path, Vault};
-use std::{env, fs, path::PathBuf};
+use snepit::Vault;
+use std::{fs, path::{Path, PathBuf}};
 use workspace::Workspace;
 use zeroize::Zeroizing;
 
 struct Gate {
+    setting: Option<PathBuf>,
     path: String,
     secret: Zeroizing<String>,
     confirmation: Zeroizing<String>,
@@ -31,6 +33,7 @@ struct Gate {
 #[cfg(all(test, windows))]
 #[test]
 fn missing_localappdata_still_prefills_the_vault_path() {
+    use snepit::local_vault_path as default_vault_path;
     let path = default_vault_path(None).expect("Windows local application data folder");
     assert!(path.is_absolute());
     assert!(path.ends_with("Snepit/vault.git"));
@@ -39,10 +42,17 @@ fn missing_localappdata_still_prefills_the_vault_path() {
 
 impl Default for Gate {
     fn default() -> Self {
-        let path = default_vault_path(env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        Self::with_default(vault_location::default_path())
+    }
+}
+
+impl Gate {
+    fn with_default(default: Option<PathBuf>) -> Self {
+        let setting = default.as_ref().map(|p| p.with_file_name("desktop-last-vault.txt"));
+        let path = setting.as_deref().and_then(vault_location::remembered).or(default)
             .and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_default();
         let error = if path.is_empty() { "Could not determine the default vault directory. Enter its absolute path." } else { "" };
-        Self { path, secret: Zeroizing::new(String::new()), confirmation: Zeroizing::new(String::new()),
+        Self { path, setting, secret: Zeroizing::new(String::new()), confirmation: Zeroizing::new(String::new()),
             create: false, error: error.into() }
     }
 }
@@ -53,15 +63,20 @@ impl Gate {
         let again = std::mem::replace(&mut self.confirmation, Zeroizing::new(String::new()));
         let path = PathBuf::from(&self.path);
         ensure!(path.is_absolute(), "Enter an absolute path to the vault folder.");
-        if self.create {
+        let vault = if self.create {
             ensure!(*key == *again, "Passphrases did not match");
             ensure!(!path.try_exists()?, "Destination already exists; choose Unlock instead");
             fs::create_dir_all(path.parent().context("Choose a vault folder, not a drive root")?)?;
             Vault::init(&path, key)
-        } else { Vault::open(&path, key) }
+        } else { Vault::open(&path, key) }?;
+        if let Some(setting) = &self.setting {
+            // A settings write failure must not prevent access to an unlocked vault.
+            let _ = vault_location::remember(setting, &self.path);
+        }
+        Ok(vault)
     }
 
-    fn fields(&mut self, ui: &mut egui::Ui) -> bool {
+    fn fields(&mut self, ui: &mut egui::Ui, owner: Option<&eframe::Frame>) -> bool {
         ui.colored_label(ui.visuals().hyperlink_color, "SNEPIT   /   LOCAL VAULT");
         ui.heading(if self.create { "Create your snippet vault" } else { "Welcome to Snepit" });
         ui.label("Keep your snippets in a passphrase-encrypted vault.");
@@ -71,7 +86,16 @@ impl Gate {
             ui.selectable_value(&mut self.create, true, "Create new vault");
         });
         ui.separator();
-        ui.label("Vault directory");
+        ui.horizontal(|ui| {
+            ui.label("Vault directory");
+            if ui.button(if self.create { "Choose parent folder…" } else { "Browse…" }).clicked()
+                && let Some(path) = vault_location::pick(Path::new(&self.path), self.create, owner) {
+                match path.into_os_string().into_string() {
+                    Ok(path) => { self.path = path; self.error.clear(); }
+                    Err(_) => self.error = "Choose a folder with a Unicode path.".into(),
+                }
+            }
+        });
         ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
         ui.label("Passphrase");
         let password = |ui: &mut egui::Ui, value: &mut String| {
@@ -90,7 +114,7 @@ impl Gate {
             || (last.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
     }
 
-    fn show(&mut self, ctx: &egui::Context) -> Option<Vault> {
+    fn show(&mut self, ctx: &egui::Context, owner: Option<&eframe::Frame>) -> Option<Vault> {
         let bounds = egui::CentralPanel::default().show(ctx, |ui| ui.max_rect()).inner;
         let submit = egui::Area::new("welcome card".into())
             .pivot(egui::Align2::CENTER_CENTER).fixed_pos(bounds.center()).constrain_to(bounds)
@@ -99,7 +123,7 @@ impl Gate {
                     .fill(ui.visuals().faint_bg_color).show(ui, |ui| {
                         ui.set_width((bounds.width() - 48.0).clamp(1.0, 420.0));
                         egui::ScrollArea::vertical().max_height((bounds.height() - 48.0).max(1.0))
-                            .show(ui, |ui| self.fields(ui)).inner
+                            .show(ui, |ui| self.fields(ui, owner)).inner
                     }).inner
             }).inner;
         if submit {
@@ -118,7 +142,7 @@ fn welcome_card_centers_both_modes_and_keeps_passwords_masked() {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(850.0, 500.0));
     for create in [false, true] {
         gate.create = create;
-        let mut frame = || ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| { gate.show(ctx); });
+        let mut frame = || ctx.run(egui::RawInput { screen_rect: Some(bounds), ..Default::default() }, |ctx| { gate.show(ctx, None); });
         frame();
         let out = frame();
         let card = egui::AreaState::load(&ctx, "welcome card".into()).unwrap().rect();
@@ -128,6 +152,7 @@ fn welcome_card_centers_both_modes_and_keeps_passwords_masked() {
             egui::Shape::Text(t) => Some(t.galley.job.text.as_str()), _ => None,
         }).collect();
         assert_eq!(texts.contains(&"Confirm passphrase"), create);
+        assert!(texts.contains(&if create { "Choose parent folder…" } else { "Browse…" }));
         assert!(!texts.contains(&"private fixture"));
     }
 }
@@ -137,7 +162,7 @@ enum Screen { Locked(Gate), Open(Box<Workspace>) }
 struct Desktop { screen: Screen, menu: menu::Menu }
 
 impl eframe::App for Desktop {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let vault = match &self.screen { Screen::Open(app) => Some(app.vault()), Screen::Locked(_) => None };
         self.menu.show(ctx, vault);
         #[cfg(windows)]
@@ -145,7 +170,7 @@ impl eframe::App for Desktop {
             app.request_title_search();
         }
         match &mut self.screen {
-            Screen::Locked(gate) => if let Some(vault) = gate.show(ctx) {
+            Screen::Locked(gate) => if let Some(vault) = gate.show(ctx, Some(frame)) {
                 self.screen = Screen::Open(Box::new(Workspace::new(vault)));
             },
             Screen::Open(app) => app.show(ctx),
