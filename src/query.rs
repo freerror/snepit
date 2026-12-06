@@ -1,6 +1,9 @@
-//! Collection queries shared by terminal and future frontends.
+//! Collection queries shared by the terminal and desktop frontends.
 use crate::model::{Collection, Id, ItemTarget, Snippet, Status};
 use std::{cmp::Reverse, collections::BTreeSet};
+
+mod browser;
+pub use browser::Browser;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -9,7 +12,7 @@ pub enum Sort {
     Recent,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub project: Option<Id>,
     pub context: Option<usize>,
@@ -24,9 +27,13 @@ pub struct Filter {
 impl Filter {
     /// Match all snippet filters except the active/archived view toggle.
     pub fn matches_scope(&self, data: &Collection, item: &Snippet) -> bool {
+        self.project.is_none_or(|id| data.within(item.project, id))
+            && self.matches_fields(data, item)
+    }
+
+    fn matches_fields(&self, data: &Collection, item: &Snippet) -> bool {
         let context = self.context.and_then(|i| data.contexts.get(i));
         self.status.is_none_or(|status| item.status == status)
-            && self.project.is_none_or(|id| data.within(item.project, id))
             && self.tags.is_subset(&item.tags)
             && context.is_none_or(|ctx| ctx.tags.is_subset(&item.tags))
             && fuzzy(&self.title, &item.title)
@@ -34,13 +41,24 @@ impl Filter {
     }
 
     pub fn snippets(&self, data: &Collection) -> Vec<Id> {
-        let mut ids: Vec<_> = data
-            .snippets
-            .iter()
-            .filter(|(_, s)| s.archived == self.archived && self.matches_scope(data, s))
-            .map(|(id, s)| (*id, s.title.to_lowercase(), s.modified))
+        self.matching_snippets(data, data.snippets.iter(), |project| {
+            self.project.is_none_or(|id| data.within(project, id))
+        })
+    }
+
+    fn matching_snippets<'a>(
+        &self,
+        data: &Collection,
+        candidates: impl Iterator<Item = (&'a Id, &'a Snippet)>,
+        in_project: impl Fn(Option<Id>) -> bool,
+    ) -> Vec<Id> {
+        let ids = candidates
+            .filter(|(_, s)| {
+                s.archived == self.archived && in_project(s.project) && self.matches_fields(data, s)
+            })
+            .map(|(id, s)| (*id, s.title.to_lowercase(), s.modified, ()))
             .collect();
-        order(&mut ids, self.sort)
+        ordered(ids, self.sort).map(|(id, ())| id).collect()
     }
 
     pub fn retain_visible_project(&mut self, data: &Collection) {
@@ -54,8 +72,16 @@ impl Filter {
     }
 
     pub fn projects(&self, data: &Collection, search: &str) -> Vec<Id> {
+        self.project_rows(data, search).map(|(id, _)| id).collect()
+    }
+
+    fn project_rows(
+        &self,
+        data: &Collection,
+        search: &str,
+    ) -> impl Iterator<Item = (Id, String)> + use<> {
         let archived = self.archived.then(|| archived_project_paths(data));
-        let mut ids: Vec<_> = data
+        let ids = data
             .projects
             .iter()
             .filter_map(|(id, p)| {
@@ -66,10 +92,10 @@ impl Filter {
                     return None;
                 }
                 let path = data.project_path(*id);
-                fuzzy(search, &path).then(|| (*id, path.to_lowercase(), p.modified))
+                fuzzy(search, &path).then(|| (*id, path.to_lowercase(), p.modified, path))
             })
             .collect();
-        order(&mut ids, self.sort)
+        ordered(ids, self.sort)
     }
 }
 
@@ -87,12 +113,11 @@ pub fn move_destinations(
         sort,
         ..Default::default()
     }
-    .projects(data, "");
+    .project_rows(data, "");
     std::iter::once((None, root.into())).chain(
         active
-            .into_iter()
-            .filter(move |&id| !target.would_create_cycle(data, Some(id)))
-            .map(|id| (Some(id), data.project_path(id))),
+            .filter(move |(id, _)| !target.would_create_cycle(data, Some(*id)))
+            .map(|(id, path)| (Some(id), path)),
     )
 }
 
@@ -120,12 +145,12 @@ fn archived_project_paths(data: &Collection) -> BTreeSet<Id> {
     paths
 }
 
-fn order(items: &mut [(Id, String, i64)], sort: Sort) -> Vec<Id> {
-    items.sort_by(|a, b| match sort {
+fn ordered<T>(mut items: Vec<(Id, String, i64, T)>, sort: Sort) -> impl Iterator<Item = (Id, T)> {
+    items.sort_unstable_by(|a, b| match sort {
         Sort::Name => (&a.1, a.0).cmp(&(&b.1, b.0)),
         Sort::Recent => (Reverse(a.2), &a.1, Reverse(a.0)).cmp(&(Reverse(b.2), &b.1, Reverse(b.0))),
     });
-    items.iter().map(|entry| entry.0).collect()
+    items.into_iter().map(|(id, _, _, value)| (id, value))
 }
 
 /// Case-insensitive ordered-subsequence matching; sorting is independent of match.

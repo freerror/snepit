@@ -35,7 +35,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id], projects: &[Id]) {
+    pub(super) fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id], projects: &[(Id, String)]) {
         if self.editor.is_some()
             || self.fill.is_some()
             || self.project_dialog.is_some()
@@ -109,11 +109,11 @@ impl Workspace {
         }
     }
 
-    fn sidebar_keys(&mut self, ctx: &egui::Context, projects: &[Id]) {
+    fn sidebar_keys(&mut self, ctx: &egui::Context, projects: &[(Id, String)]) {
         let rows = std::iter::once(Nav::Context(None))
             .chain((0..self.vault.collection().contexts.len()).map(|i| Nav::Context(Some(i))))
             .chain([Nav::Project(None)])
-            .chain(projects.iter().map(|&id| Nav::Project(Some(id))));
+            .chain(projects.iter().map(|(id, _)| Nav::Project(Some(*id))));
         let index = rows.clone().position(|row| row == self.nav).unwrap_or(0);
         let next = navigate(ctx, index, rows.clone().count() - 1, &mut self.pending_g);
         if next != index {

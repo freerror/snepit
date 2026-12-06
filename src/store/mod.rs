@@ -112,6 +112,11 @@ impl Vault {
         })
     }
 
+    /// Identity of the in-memory snapshot, without reading the repository.
+    pub(crate) fn snapshot_id(&self) -> Option<Oid> {
+        self.head
+    }
+
     pub fn collection(&self) -> &Collection {
         &self.snapshot.collection
     }

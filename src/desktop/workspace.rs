@@ -7,7 +7,7 @@ use confirmation::DestructiveAction;
 use projects::{ProjectAction, ProjectDialog};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
-use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
+use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Browser, Filter, Sort}};
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
 #[path = "workspace_tests.rs"]
@@ -16,6 +16,7 @@ mod tests;
 pub struct Workspace {
     vault: Vault,
     filter: Filter,
+    browser: Browser,
     projects: String,
     tags: String,
     selected: Option<Id>,
@@ -39,7 +40,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
+        Self { #[cfg(windows)] type_request: None, vault, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
@@ -94,7 +95,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui) -> (Vec<Id>, bool) {
+    fn sidebar(&mut self, ui: &mut egui::Ui) -> (std::rc::Rc<[(Id, String)]>, bool) {
         self.focus_on_click(ui, Pane::Sidebar);
         ui.heading("Contexts");
         let mut menu_open = false;
@@ -107,13 +108,12 @@ impl Workspace {
         ui.separator();
         ui.heading("Projects");
         ui.add(egui::TextEdit::singleline(&mut self.projects).id("project search".into()).hint_text("Find project"));
-        let projects = self.filter.projects(self.vault.collection(), &self.projects);
-        if let Nav::Project(Some(id)) = self.nav && !projects.contains(&id) { self.nav = Nav::Project(None); }
+        let projects = self.browser.projects(&self.vault, &self.filter, &self.projects);
+        if let Nav::Project(Some(id)) = self.nav && !projects.iter().any(|p| p.0 == id) { self.nav = Nav::Project(None); }
         menu_open |= self.project_row(ui, None, "All projects");
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for &id in &projects {
-                let path = self.vault.collection().project_path(id);
-                menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(id), &path)).inner;
+            for (id, path) in projects.iter() {
+                menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(*id), path)).inner;
             }
         });
         (projects, menu_open)
@@ -237,7 +237,7 @@ impl Workspace {
                     });
             });
         });
-        let ids = self.filter.snippets(self.vault.collection());
+        let ids = self.browser.snippets(&self.vault, &self.filter);
         if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
         let mut snippet_menu_open = false;
         let width = ctx.style().spacing.text_edit_width;
@@ -248,7 +248,7 @@ impl Workspace {
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for &id in &ids {
+                for &id in ids.iter() {
                     snippet_menu_open |= ui.push_id(id, |ui| self.snippet_row(ui, id)).inner;
                     ui.add(egui::Separator::default().spacing(1.0));
                 }
