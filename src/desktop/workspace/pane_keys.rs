@@ -38,6 +38,7 @@ impl Workspace {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id], projects: &[Id]) {
         if self.editor.is_some()
             || self.fill.is_some()
+            || self.project_dialog.is_some()
             || self.pending_archive.is_some()
             || self.history.modal_open()
             || ctx.is_context_menu_open()
@@ -71,6 +72,11 @@ impl Workspace {
         }
         if pressed(ctx, Modifiers::SHIFT, Key::H) {
             self.set_pane(ctx, Pane::History);
+            return;
+        }
+        if key(Key::W) {
+            self.nav = Nav::Project(self.filter.project);
+            self.set_pane(ctx, Pane::Sidebar);
             return;
         }
         if self.pane == Pane::History {
@@ -112,6 +118,15 @@ impl Workspace {
             ctx.request_repaint();
         }
         let key = |k| pressed(ctx, Modifiers::NONE, k);
+        if let Nav::Project(id) = self.nav {
+            for action in ProjectAction::for_row(id) {
+                let (mods, k) = action.shortcut();
+                if pressed(ctx, mods, k) || (k == Key::M && pressed(ctx, Modifiers::SHIFT, k)) {
+                    self.project_action(action);
+                    return;
+                }
+            }
+        }
         if key(Key::Enter) {
             match self.nav {
                 Nav::Context(i) => self.filter.context = i,
@@ -122,18 +137,11 @@ impl Workspace {
             }
             ctx.request_repaint();
         } else if key(Key::E) {
-            match self.nav {
-                Nav::Project(Some(id)) => self.edit(Draft::Project(
-                    Some(id),
-                    self.vault.collection().projects[&id].clone(),
-                )),
-                Nav::Context(Some(i)) => {
-                    self.context_editor = Some(ContextEditor::new(Some((
-                        i,
-                        &self.vault.collection().contexts[i],
-                    ))))
-                }
-                _ => {}
+            if let Nav::Context(Some(i)) = self.nav {
+                self.context_editor = Some(ContextEditor::new(Some((
+                    i,
+                    &self.vault.collection().contexts[i],
+                ))));
             }
         } else if key(Key::A) {
             if let Nav::Project(Some(id)) = self.nav {

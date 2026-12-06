@@ -52,9 +52,9 @@ fn valid(s: &str, multiline: bool) -> bool {
     !s.chars().any(|c| c.is_control() && !(multiline && matches!(c, '\n' | '\t')))
 }
 
-pub enum Action { Save, Park }
+pub enum Action { Save, Park, ProjectArchive(snepit::model::Id) }
 
-enum TitleFocus { Cursor, SelectAll }
+enum InitialFocus { Cursor, SelectAll, Notes }
 
 pub struct Editor {
     original: Draft,
@@ -66,7 +66,7 @@ pub struct Editor {
     language_search: String,
     searching: bool,
     expand_on_copy: bool,
-    focus_title: Option<TitleFocus>,
+    focus_title: Option<InitialFocus>,
     rejected: bool,
 }
 
@@ -74,7 +74,7 @@ impl Editor {
     pub fn new(draft: Draft) -> Self {
         let capture = matches!(draft, Draft::Snippet(None, _));
         let mut form = Self::resume(draft);
-        if capture { form.focus_title = Some(TitleFocus::SelectAll); }
+        if capture { form.focus_title = Some(InitialFocus::SelectAll); }
         form
     }
 
@@ -87,25 +87,30 @@ impl Editor {
             title: Field::new(title, false), notes: Field::new(notes, true),
             body: Field::new(body, true), tags: Field::new(&tags, false),
             expand_on_copy: matches!(&draft, Draft::Snippet(_, s) if s.expand_on_copy),
-            original: draft, language, language_search: String::new(), searching: false, focus_title: Some(TitleFocus::Cursor), rejected: false,
+            original: draft, language, language_search: String::new(), searching: false, focus_title: Some(InitialFocus::Cursor), rejected: false,
         }
     }
 
     fn show_title(&mut self, ui: &mut egui::Ui) {
-        if let Some(focus) = self.focus_title.take() && self.title.editable {
+        if matches!(self.focus_title, Some(InitialFocus::Notes)) {
+            self.focus_title = None;
+            ui.memory_mut(|m| m.request_focus(egui::Id::new("Notes")));
+        } else if let Some(focus) = self.focus_title.take() && self.title.editable {
             use egui::text::{CCursor, CCursorRange};
             let id = egui::Id::new("Title");
             let end = CCursor::new(self.title.text.chars().count());
             let mut state = egui::text_edit::TextEditState::default();
             state.cursor.set_char_range(Some(match focus {
-                TitleFocus::SelectAll => CCursorRange::two(CCursor::new(0), end),
-                TitleFocus::Cursor => CCursorRange::one(end),
+                InitialFocus::SelectAll => CCursorRange::two(CCursor::new(0), end),
+                _ => CCursorRange::one(end),
             }));
             state.store(ui.ctx(), id);
             ui.memory_mut(|m| m.request_focus(id));
         }
         self.title.show(ui, "Title");
     }
+
+    pub fn focus_notes(&mut self) { self.focus_title = Some(InitialFocus::Notes); }
 
     pub fn updated(&self) -> Draft {
         let mut draft = self.original.clone();
@@ -182,6 +187,9 @@ impl Editor {
             ui.horizontal(|ui| {
                 if ui.button("Save (Ctrl+S)").clicked() { action = Some(Action::Save); }
                 if ui.button("Back / park changes (Esc)").clicked() { action = Some(Action::Park); }
+                if let Draft::Project(Some(id), _) = &self.original && ui.button("Archive / unarchive project…").clicked() {
+                    action = Some(Action::ProjectArchive(*id));
+                }
             });
             if self.rejected { ui.label("Paste rejected: unsupported control character or multiline text in a single-line field."); }
             ui.separator();

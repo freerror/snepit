@@ -1,6 +1,8 @@
 use super::{editor::{Action, ContextEditor, Editor}, history::History, menu::command, rows};
 use super::{fill::Output, navigation::{Nav, Pane, navigate, pressed}};
 mod pane_keys;
+mod projects;
+use projects::{ProjectAction, ProjectDialog};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
 use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
@@ -25,6 +27,7 @@ pub struct Workspace {
     context_editor: Option<ContextEditor>,
     fill: Option<super::fill::Fill>,
     discard: bool,
+    project_dialog: Option<ProjectDialog>,
     pending_archive: Option<(Id, bool)>,
     pub(super) message: String,
     #[cfg(windows)]
@@ -35,7 +38,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { #[cfg(windows)] type_request: None, vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
+            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, discard: false, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -50,6 +53,7 @@ impl Workspace {
     }
 
     fn create(&mut self, project: bool, parent: Option<Id>) {
+        if self.filter.archived { self.message = "Return to the active view before creating items.".into(); return; }
         let data = self.vault.collection();
         if let Err(e) = data.check_active_destination(parent) { self.message = e.to_string(); return; }
         let doc = if project {
@@ -65,6 +69,10 @@ impl Workspace {
     fn finish(&mut self, action: Action) -> Result<()> {
         let Some(editor) = &self.editor else { return Ok(()) };
         match action {
+            Action::ProjectArchive(id) => {
+                self.project_dialog = Some(ProjectDialog::archive(&self.vault, id));
+                return Ok(());
+            }
             Action::Save => {
                 let doc = editor.updated();
                 let mut selected = None;
@@ -131,11 +139,14 @@ impl Workspace {
             .on_hover_text("Right-click for project actions");
         self.sidebar_cursor(ui, &row, Nav::Project(id));
         row.context_menu(|ui| {
-            let active = self.vault.collection().check_active_destination(id).is_ok();
+            let active = !self.filter.archived && self.vault.collection().check_active_destination(id).is_ok();
             let (label, mods, key) = if id.is_some() { ("New child project [a]", Modifiers::NONE, Key::A) } else { ("New project [Alt+P]", Modifiers::ALT, Key::P) };
             if ui.add_enabled_ui(active, |ui| command(ui, label, mods, key)).inner { self.create(true, id); }
-            if let Some(id) = id && command(ui, "Edit project [e]", Modifiers::NONE, Key::E) {
-                self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
+            for action in ProjectAction::for_row(id) {
+                let (mods, key) = action.shortcut();
+                if command(ui, action.label(&self.vault), mods, key) {
+                    self.project_action(action);
+                }
             }
         }).is_some()
     }
@@ -171,6 +182,14 @@ impl Workspace {
         egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
             ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
         });
+        if self.project_dialog.is_some() {
+            self.show_project_dialog(ctx);
+            if self.editor.is_some() && ctx.input(|i| i.viewport().close_requested()) && let Err(e) = self.finish(Action::Park) {
+                self.message = format!("{e:#}");
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            return;
+        }
         if let Some(form) = &mut self.context_editor {
             if form.show(ctx, &mut self.vault) { self.context_editor = None; }
             return;

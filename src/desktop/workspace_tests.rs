@@ -577,7 +577,8 @@ fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()
     assert_eq!(app.filter.project, None);
     key(&mut app, Key::Y);
     key(&mut app, Key::R);
-    assert!(app.message.is_empty() && app.pending_archive.is_none());
+    assert!(app.project_dialog.is_some() && app.pending_archive.is_none());
+    key(&mut app, Key::Escape);
     key(&mut app, Key::A);
     assert!(
         matches!(app.editor.as_ref().unwrap().updated(), Draft::Project(None, p) if p.parent == Some(project))
@@ -610,6 +611,137 @@ fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()
     key(&mut app, Key::L);
     key(&mut app, Key::Tab);
     assert_eq!((&*app.projects, app.pane), ("jkhl", Pane::Sidebar));
+    Ok(())
+}
+
+#[test]
+fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -> Result<()> {
+    use PointerButton::{Primary, Secondary};
+    let (_temp, mut vault) = vault_fixture()?;
+    let (mut root, mut child, mut snippet) = (0, 0, 0);
+    vault.update(|c| {
+        root = c.add_project(Project {
+            title: "Parent".into(),
+            ..Default::default()
+        });
+        child = c.add_project(Project {
+            parent: Some(root),
+            title: "Child".into(),
+            ..Default::default()
+        });
+        snippet = c.add_snippet(Snippet {
+            project: Some(child),
+            title: "Hidden".into(),
+            archived: true,
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    click(&ctx, &mut app, "Parent / Child", Primary);
+    for confirm in [false, true] {
+        click(&ctx, &mut app, "Parent", Secondary);
+        click(&ctx, &mut app, "Delete project… [Shift+D]", Primary);
+        assert_eq!(app.filter.project, Some(child));
+        assert_eq!(app.vault.deleted_projects().count(), 0);
+        click(
+            &ctx,
+            &mut app,
+            if confirm {
+                "Confirm [y]"
+            } else {
+                "Cancel [Esc]"
+            },
+            Primary,
+        );
+    }
+    assert!(
+        app.vault.collection().projects.is_empty() && app.vault.collection().snippets.is_empty()
+    );
+    assert_eq!(app.filter.project, None);
+    for confirm in [false, true] {
+        click(&ctx, &mut app, "All projects", Secondary);
+        click(
+            &ctx,
+            &mut app,
+            "Recover deleted project… [Shift+R]",
+            Primary,
+        );
+        click(&ctx, &mut app, &format!("Parent (#{root})"), Primary);
+        assert_eq!(
+            app.vault.deleted_projects().collect::<Vec<_>>(),
+            [(root, "Parent")]
+        );
+        click(
+            &ctx,
+            &mut app,
+            if confirm {
+                "Confirm [y]"
+            } else {
+                "Cancel [Esc]"
+            },
+            Primary,
+        );
+    }
+    assert_eq!(app.vault.collection().projects[&child].parent, Some(root));
+    let item = &app.vault.collection().snippets[&snippet];
+    assert!(item.archived && item.project == Some(child));
+    assert_eq!(app.vault.deleted_projects().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn project_move_and_archive_keep_children_and_unsaved_editor_notes() -> Result<()> {
+    use PointerButton::{Primary, Secondary};
+    let (_temp, mut vault) = vault_fixture()?;
+    let (mut parent, mut target, mut child) = (0, 0, 0);
+    vault.update(|c| {
+        parent = c.add_project(Project {
+            title: "Parent".into(),
+            ..Default::default()
+        });
+        target = c.add_project(Project {
+            title: "Move me".into(),
+            ..Default::default()
+        });
+        child = c.add_project(Project {
+            title: "Child".into(),
+            parent: Some(target),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    click(&ctx, &mut app, "Move me", Secondary);
+    click(&ctx, &mut app, "Move project… [m]", Primary);
+    let rows = frame(&ctx, &mut app, vec![]);
+    assert!(!rows.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "Move me" || t.galley.job.text == "Move me / Child")));
+    click(&ctx, &mut app, "Parent", Primary);
+    click(&ctx, &mut app, "Parent / Move me", Secondary);
+    click(&ctx, &mut app, "Edit notes [n]", Primary);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![Event::Text("unsaved".into())]);
+    click(&ctx, &mut app, "Archive / unarchive project…", Primary);
+    click(&ctx, &mut app, "Confirm [y]", Primary);
+    assert!(
+        app.vault.collection().projects[&target].archived
+            && !app.vault.collection().projects[&child].archived
+    );
+    assert_eq!(
+        app.vault.collection().projects[&target].parent,
+        Some(parent)
+    );
+    assert_eq!(app.vault.collection().projects[&child].parent, Some(target));
+    click(&ctx, &mut app, "Save (Ctrl+S)", Primary);
+    assert_eq!(app.vault.collection().projects[&target].notes, "unsaved");
+    assert!(app.vault.collection().projects[&target].archived);
+    click(&ctx, &mut app, "Archived", Primary);
+    click(&ctx, &mut app, "Parent / Move me", Secondary);
+    click(&ctx, &mut app, "Unarchive project… [r]", Primary);
+    click(&ctx, &mut app, "Confirm [y]", Primary);
+    assert!(!app.vault.collection().projects[&target].archived);
     Ok(())
 }
 

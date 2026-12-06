@@ -191,7 +191,7 @@ fn shortcuts(ui: &mut Ui) {
     #[cfg(windows)]
     ui.label("Shift+T — Type the resolved snippet in the previous window. Enter confirms; the global shortcut stops typing.");
     ui.label("Right-click a context to edit its name and required tags, or choose New context. Esc cancels context edits.");
-    ui.label("Right-click All projects to create a root project, or right-click a project to add a child or edit it.");
+    ui.label("w — Focus projects. Right-click a project for actions: n notes, v preview, m move, r archive / unarchive, Shift+D delete. Deletion includes subprojects and snippets. Right-click All projects → Recover deleted project (Shift+R) to restore them.");
     ui.strong("History");
     ui.label("↑/k, ↓/j — Select revision\ngg / Shift+G — First / last revision\n/ — Find revision\nEnter or v — Preview · x — Compare\nShift+R — Restore with confirmation\nh or Esc — Leave history");
     ui.strong("Editing");
