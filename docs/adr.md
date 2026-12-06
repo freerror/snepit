@@ -26,6 +26,7 @@
 - *Decided*: The CLI uses Clap for command parsing and argument handling.
 - *Decided*: A shared Rust core provides application logic independently of the frontends.
 - *Decided*: Local persistence uses rusqlite and SQLCipher for encrypted storage.
+- *Decided*: Snepit encrypts snippet contents at rest, including drafts, scratch and history. Users choose where to keep the vault; Snepit does not require a private directory. Plaintext export is an explicit, separate operation.
 - *Decided*: Git2 and libgit2 provide version control capabilities.
 - *Decided*: The sync engine uses Tokio and a persistent outbox to support reliable offline-first synchronisation.
 - *Decided*: Reqwest provides network transport over HTTPS.
@@ -69,10 +70,10 @@
 - *Decided*: `s` sets the snippet's status.
 - *Decided*: `P` pastes a copied snippet.
 - *Decided*: `m` or `M` moves snippets between projects or reparents projects.
-- *Decided*: `r` archives or restores the selected snippet or project.
+- *Decided*: `r` asks for confirmation before archiving or unarchiving the selected item. Archiving changes only its archive flag; snippets keep their project and projects keep their parent.
 - *Decided*: `D` deletes the selected snippet or project following confirmation. In Snippets, `R` lists deleted snippets from encrypted history; select one, press `enter`, then `y` to recover it. If its project was deleted, recover the project first with `w` then `R`. If the project is absent from the recovery catalog, confirm recovery to Unfiled instead. In History, `R` still restores only the selected revision’s content.
 - *Decided*: `b` marks individual snippets and `B` opens batch actions.
-- *Decided*: `y` or the top-right `[Copy]` button copies the selected snippet's content (the displayed version in a preview). `Y` copies the visible snippet list.
+- *Decided*: `y` or the top-right `[Copy]` button copies the selected snippet's content (the displayed version in a preview). `Y` copies the visible snippet list. From the snippet list, templates with named inputs start Fill, copy & save instead; `F` explicitly reviews any template. Only confirming the rendered preview saves a new literal snippet and sends it to the clipboard.
 - *Decided*: `↑` and `↓` or `j` and `k` navigate items within the active pane.
 - *Decided*: `gg` and `G` navigate to the first and last items respectively.
 - *Decided*: `tab` cycles through panes, while `h` and `l` move focus left and right.
@@ -82,7 +83,7 @@
 - *Decided*: The project editor provides archive and restore actions.
 - *Decided*: `/` searches the active pane, including projects, snippets, properties and versions.
 - *Decided*: `#` filters snippets by tags.
-- *Decided*: `o` changes the sort order and `C` toggles archived items.
+- *Decided*: `o` changes the sort order and `C` toggles archived items. The Archived project list shows archived projects and the paths to archived projects or snippets, even when their ancestors are active. Switching views keeps the selected project if it is still listed.
 - *Decided*: `S` filters snippets by state.
 - *Decided*: `c` opens the context picker, while `[` and `]` select the Home and Work contexts respectively.
 - *Decided*: `esc` clears active filters or marked selections.
