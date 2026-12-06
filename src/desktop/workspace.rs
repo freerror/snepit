@@ -268,6 +268,8 @@ impl Workspace {
     }
 
     fn properties_panel(&mut self, ui: &mut egui::Ui) {
+        // Keep the dragged width even when the empty-state label is the only content.
+        ui.set_min_width(ui.available_width());
         ui.heading("Properties");
         let Some(id) = self.selected else { ui.weak("Select a snippet."); return };
         egui::ScrollArea::vertical().id_salt("metadata").max_height(ui.available_height() * 0.4).show(ui, |ui| {
