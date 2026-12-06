@@ -13,10 +13,6 @@ mod workspace;
 #[cfg(windows)]
 mod tray;
 
-#[cfg(all(test, windows))]
-#[path = "../../tests/support/windows_acl.rs"]
-mod windows_acl;
-
 use anyhow::{Context, Result, ensure};
 use eframe::egui;
 use snepit::{local_vault_path as default_vault_path, Vault};
@@ -56,11 +52,11 @@ impl Gate {
         let key = std::mem::replace(&mut self.secret, Zeroizing::new(String::new()));
         let again = std::mem::replace(&mut self.confirmation, Zeroizing::new(String::new()));
         let path = PathBuf::from(&self.path);
-        ensure!(path.is_absolute(), "Enter an absolute path to a private local vault folder.");
+        ensure!(path.is_absolute(), "Enter an absolute path to the vault folder.");
         if self.create {
             ensure!(*key == *again, "Passphrases did not match");
             ensure!(!path.try_exists()?, "Destination already exists; choose Unlock instead");
-            fs::create_dir_all(path.parent().context("Choose a directory below your profile")?)?;
+            fs::create_dir_all(path.parent().context("Choose a vault folder, not a drive root")?)?;
             Vault::init(&path, key)
         } else { Vault::open(&path, key) }
     }
@@ -68,7 +64,7 @@ impl Gate {
     fn fields(&mut self, ui: &mut egui::Ui) -> bool {
         ui.colored_label(ui.visuals().hyperlink_color, "SNEPIT   /   LOCAL VAULT");
         ui.heading(if self.create { "Create your snippet vault" } else { "Welcome to Snepit" });
-        ui.label("Keep your snippets in an encrypted vault on this device.");
+        ui.label("Keep your snippets in a passphrase-encrypted vault.");
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.create, false, "Unlock existing");

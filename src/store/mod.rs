@@ -12,7 +12,7 @@ mod projects;
 #[cfg(all(test, target_os = "linux"))]
 mod regressions;
 mod sql;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests;
 mod undo;
 use history::{ActivityMap, Index, changes, read_activity};

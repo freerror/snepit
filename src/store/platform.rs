@@ -1,4 +1,4 @@
-//! OS-specific vault permissions and publication. Unsupported platforms fail closed.
+//! OS-specific session locking, directory staging and no-replace publication.
 use anyhow::Result;
 use std::{fs::File, path::Path};
 use tempfile::TempDir;
@@ -6,8 +6,8 @@ use tempfile::TempDir;
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
-    use anyhow::{Context, ensure};
-    use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
+    use anyhow::Context;
+    use rustix::fs::{CWD, FlockOperation, Mode, OFlags, RenameFlags, flock, open, renameat_with};
     use std::{fs, os::unix::fs::PermissionsExt};
 
     pub(in crate::store) fn stage(destination: &Path) -> Result<TempDir> {
@@ -15,13 +15,11 @@ mod imp {
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let staging = tempfile::Builder::new()
+        tempfile::Builder::new()
             .prefix(".snepit-init-")
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(parent)
-            .context("Could not stage vault initialization beside its destination")?;
-        check_private(staging.path())?;
-        Ok(staging)
+            .context("Could not create staging directory beside its destination")
     }
 
     pub(in crate::store) fn publish(staging: TempDir, destination: &Path) -> Result<()> {
@@ -39,9 +37,11 @@ mod imp {
     }
 
     pub(in crate::store) fn lock(path: &Path) -> Result<File> {
-        check_private(path)?;
         // Lock the directory inode for the session. No lockfile to delete or go stale.
-        let directory = File::open(path)?;
+        let directory = File::from(
+            open(path, OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
+                .context("Could not open vault directory")?,
+        );
         match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => Ok(directory),
             Err(rustix::io::Errno::WOULDBLOCK) => {
@@ -49,16 +49,6 @@ mod imp {
             }
             Err(error) => Err(error).context("Could not exclusively lock the vault directory"),
         }
-    }
-
-    fn check_private(path: &Path) -> Result<()> {
-        let metadata =
-            fs::symlink_metadata(path).context("Vault not found (run snepit init first)")?;
-        ensure!(
-            metadata.is_dir() && metadata.permissions().mode() & 0o077 == 0,
-            "Use a private vault directory (chmod 700)"
-        );
-        Ok(())
     }
 }
 
@@ -72,15 +62,15 @@ mod imp {
     use anyhow::bail;
 
     pub(in crate::store) fn stage(_: &Path) -> Result<TempDir> {
-        bail!("Private vault directories are currently supported only on Linux and WSL")
+        bail!("Vault creation requires Windows or Linux (including WSL)")
     }
 
     pub(in crate::store) fn publish(_: TempDir, _: &Path) -> Result<()> {
-        bail!("Private vault publication is currently supported only on Linux and WSL")
+        bail!("Vault publication requires Windows or Linux (including WSL)")
     }
 
     pub(in crate::store) fn lock(_: &Path) -> Result<File> {
-        bail!("Private vault directories are currently supported only on Linux and WSL")
+        bail!("Vault locking requires Windows or Linux (including WSL)")
     }
 }
 

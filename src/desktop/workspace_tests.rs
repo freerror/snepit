@@ -2,9 +2,6 @@ use super::*;
 use crate::rows::COPY_ICON;
 use egui::{Context, Event, FullOutput, Modifiers, PointerButton, RawInput, Rect};
 
-#[cfg(windows)]
-use crate::windows_acl;
-
 fn frame(ctx: &Context, app: &mut Workspace, events: Vec<Event>) -> FullOutput {
     ctx.run(
         RawInput {
@@ -53,8 +50,6 @@ fn click_nth(
 
 fn vault_fixture() -> Result<(tempfile::TempDir, Vault)> {
     let temp = tempfile::tempdir()?;
-    #[cfg(windows)]
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let vault = Vault::init(
         &temp.path().join("vault.git"),
         String::from("project fixture passphrase").into(),

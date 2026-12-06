@@ -4,8 +4,6 @@ use snepit::model::{Project, Snippet, parse_tags};
 #[test]
 fn fill_cancels_or_saves_one_literal_copy_after_review() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    #[cfg(windows)]
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut vault = Vault::init(&temp.path().join("vault.git"), fixture_key())?;
     let body = "{% let who = input(\"Name\", true) %}\n{% let msg = input(\"Greeting\", false, \"Hello\") %}\n{{ msg }} {{ who }}";
     vault.update(|c| {
@@ -81,8 +79,6 @@ fn fill_cancels_or_saves_one_literal_copy_after_review() -> Result<()> {
 #[test]
 fn explicit_fill_refuses_oversized_clipboard_before_writing() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    #[cfg(windows)]
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut vault = Vault::init(&temp.path().join("vault.git"), fixture_key())?;
     vault.update(|c| {
         c.add_snippet(Snippet {

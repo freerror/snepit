@@ -10,9 +10,9 @@ mod windows_acl;
 use windows_acl::fixture_acl;
 
 #[test]
-fn windows_vault_session_and_publication() -> Result<()> {
+fn shared_vault_session_and_publication() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    fixture_acl(temp.path(), "(OI)(CI)F", false)?;
+    fixture_acl(temp.path(), "(OI)(CI)F", true)?;
     let path = temp.path().join("pilot vault.git");
     let key = || Zeroizing::new("only a test passphrase".to_owned());
     let mut vault = Vault::init(&path, key())?;
@@ -38,6 +38,10 @@ fn windows_vault_session_and_publication() -> Result<()> {
     let vault = Vault::open(&path, key())?;
     assert_eq!(vault.collection().snippets[&id].body, "one\r\n\ttwo");
     assert_eq!(vault.history(id)?.len(), 1);
+    let export = temp.path().join("plain");
+    let error = vault.export_plaintext(&export).unwrap_err();
+    assert!(format!("{error:#}").contains("private export parent"));
+    assert!(!export.exists());
     drop(vault);
     assert_eq!(
         std::fs::read_dir(temp.path())?.count(),
@@ -48,22 +52,8 @@ fn windows_vault_session_and_publication() -> Result<()> {
 }
 
 #[test]
-fn refuses_non_inheritable_permissions() -> Result<()> {
+fn permits_junction_in_ancestor_path() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    fixture_acl(temp.path(), "F", false)?;
-    let path = temp.path().join("should-not-exist");
-    let error = Vault::init(&path, Zeroizing::new("only a test passphrase".into()))
-        .err()
-        .unwrap();
-    assert!(format!("{error:#}").contains("must propagate"));
-    assert!(!path.exists());
-    Ok(())
-}
-
-#[test]
-fn refuses_junction_in_ancestor_path() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     std::fs::create_dir_all(temp.path().join("real/child"))?;
     let cmd = PathBuf::from(env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
     let junction = Command::new(cmd)
@@ -77,24 +67,9 @@ fn refuses_junction_in_ancestor_path() -> Result<()> {
         String::from_utf8_lossy(&junction.stdout),
         String::from_utf8_lossy(&junction.stderr)
     );
-    let path = temp.path().join("link/child/should-not-exist");
-    let error = Vault::init(&path, Zeroizing::new("only a test passphrase".into()))
-        .err()
-        .unwrap();
-    assert!(format!("{error:#}").contains("Reparse points"));
-    assert!(!path.exists());
-    Ok(())
-}
-
-#[test]
-fn refuses_shared_parent_before_initialization() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    fixture_acl(temp.path(), "(OI)(CI)F", true)?;
-    let path = temp.path().join("should-not-exist");
-    let error = Vault::init(&path, Zeroizing::new("only a test passphrase".into()))
-        .err()
-        .unwrap();
-    assert!(format!("{error:#}").contains("Directory grants another principal access"));
-    assert_eq!(std::fs::read_dir(temp.path())?.count(), 0);
+    let path = temp.path().join("link/child/vault.git");
+    let key = || Zeroizing::new("only a test passphrase".into());
+    drop(Vault::init(&path, key())?);
+    let _vault = Vault::open(&temp.path().join("real/child/vault.git"), key())?;
     Ok(())
 }

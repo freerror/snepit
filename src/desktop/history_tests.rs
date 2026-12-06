@@ -2,8 +2,6 @@ use super::*;
 use snepit::model::Snippet;
 use zeroize::Zeroizing;
 
-use crate::windows_acl;
-
 struct Screen {
     ctx: egui::Context,
     history: History,
@@ -50,7 +48,6 @@ impl Screen {
 #[test]
 fn overflowing_revisions_paint_the_idle_scroll_thumb_at_the_dialog_edge() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut vault = Vault::init(
         &temp.path().join("layout.git"),
         "layout fixture passphrase".to_owned().into(),
@@ -112,7 +109,6 @@ fn overflowing_revisions_paint_the_idle_scroll_thumb_at_the_dialog_edge() -> Res
 #[test]
 fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let path = temp.path().join("history.git");
     let key = || Zeroizing::new("history fixture passphrase".to_owned());
     let mut vault = Vault::init(&path, key())?;

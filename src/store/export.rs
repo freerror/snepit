@@ -4,6 +4,10 @@ use git2::{Repository, RepositoryInitOptions, Signature};
 use serde::Serialize;
 use std::{fs, path::Path};
 
+#[cfg(windows)]
+#[path = "windows_acl.rs"]
+mod acl;
+
 impl Vault {
     /// Export current saved items only, never vault history, recovery data or editor state.
     pub fn export_plaintext(&self, destination: &Path) -> Result<()> {
@@ -25,10 +29,21 @@ impl Vault {
             !destination.try_exists()?,
             "The export folder already exists; choose a new folder"
         );
-        // Stage with the vault's private-directory policy and publish without replacement.
+        // Plaintext exports, unlike encrypted vaults, need a private staging folder.
+        #[cfg(windows)]
+        acl::check_export_parent(parent)?;
         // The guard removes the plaintext staging tree on ordinary errors.
         let stage =
             platform::stage(destination).context("Could not create a private export folder")?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = fs::symlink_metadata(stage.path())?;
+            ensure!(
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+                "The export folder must have private permissions"
+            );
+        }
         self.write_export(stage.path())?;
         platform::publish(stage, destination).context("Could not publish export")
     }

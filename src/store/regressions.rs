@@ -33,8 +33,9 @@ fn failed_initialization_is_retryable_and_never_replaces_a_destination() -> Resu
     assert_eq!(fs::read_dir(&collision)?.count(), 0);
     assert_eq!(fs::read_dir(temp.path())?.count(), 2);
 
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-    assert!(Vault::open(&path, key()).is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o775))?;
+    let _shared = Vault::open(&path, key())?;
+    assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o775);
     Ok(())
 }
 

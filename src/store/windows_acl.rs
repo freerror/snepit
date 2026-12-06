@@ -1,4 +1,4 @@
-//! Read-only, fail-closed preflight for Windows vault directories.
+//! Check inherited permissions before writing a plaintext export on Windows.
 use anyhow::{Context, Result, ensure};
 use std::{
     fs, io,
@@ -26,7 +26,7 @@ use windows_sys::Win32::{
 
 fn wide(path: &Path) -> Result<Vec<u16>> {
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
-    ensure!(!name.contains(&0), "Invalid vault path");
+    ensure!(!name.contains(&0), "Invalid export path");
     name.push(0);
     Ok(name)
 }
@@ -145,7 +145,7 @@ fn private_acl(path: &Path, user: PSID) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_private(path: &Path, check_parent: bool) -> Result<()> {
+pub(super) fn check_export_parent(path: &Path) -> Result<()> {
     let path = std::path::absolute(path)?;
     let local_disk = matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
     ensure!(
@@ -195,10 +195,5 @@ pub(super) fn check_private(path: &Path, check_parent: bool) -> Result<()> {
     let token = current_user()?;
     let user = unsafe { (*token.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     private_acl(&path, user)
-        .with_context(|| format!("Use a private vault directory: {}", path.display()))?;
-    if check_parent {
-        private_acl(path.parent().context("Missing parent directory")?, user)
-            .context("Use a private parent directory")?;
-    }
-    Ok(())
+        .with_context(|| format!("Use a private export parent directory: {}", path.display()))
 }

@@ -51,15 +51,9 @@ fn open(path: &Path) -> Result<App> {
     Ok(App::new(Vault::open(path, fixture_key())?))
 }
 
-#[cfg(windows)]
-#[path = "../../tests/support/windows_acl.rs"]
-mod windows_acl;
-
 #[test]
 fn capture_title_can_be_kept_or_replaced() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    #[cfg(windows)]
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     press(&mut app, "a");
     let Some(Modal::Editor(editor)) = &app.modal else { panic!("expected capture") };
@@ -79,8 +73,6 @@ fn capture_title_can_be_kept_or_replaced() -> Result<()> {
 #[test]
 fn template_copy_expands_but_internal_duplicate_keeps_source() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    #[cfg(windows)]
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     create_snippet(&mut app, "Leaf", "copied text");
     let id = app.selected_snippet()?;
@@ -297,8 +289,6 @@ fn switching_from_archived_project_clears_creation_scope() -> Result<()> {
 #[test]
 fn project_archive_confirmation_returns_to_unsaved_editor() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    #[cfg(windows)]
-    windows_acl::fixture_acl(temp.path(), "(OI)(CI)F", false)?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
     create_project(&mut app, "Tools");
     let id = *app.data().projects.keys().next().unwrap();
