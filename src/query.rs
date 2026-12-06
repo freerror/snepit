@@ -43,18 +43,58 @@ impl Filter {
         order(&mut ids, self.sort)
     }
 
+    pub fn retain_visible_project(&mut self, data: &Collection) {
+        self.project = self.project.filter(|id| {
+            if self.archived {
+                archived_project_paths(data).contains(id)
+            } else {
+                data.projects.get(id).is_some_and(|p| !p.archived)
+            }
+        });
+    }
+
     pub fn projects(&self, data: &Collection, search: &str) -> Vec<Id> {
+        let archived = self.archived.then(|| archived_project_paths(data));
         let mut ids: Vec<_> = data
             .projects
             .iter()
             .filter_map(|(id, p)| {
+                if !archived
+                    .as_ref()
+                    .map_or(!p.archived, |ids| ids.contains(id))
+                {
+                    return None;
+                }
                 let path = data.project_path(*id);
-                (p.archived == self.archived && fuzzy(search, &path))
-                    .then(|| (*id, path.to_lowercase(), p.modified))
+                fuzzy(search, &path).then(|| (*id, path.to_lowercase(), p.modified))
             })
             .collect();
         order(&mut ids, self.sort)
     }
+}
+
+/// Projects needed to navigate to archived snippets or explicitly archived projects.
+fn archived_project_paths(data: &Collection) -> BTreeSet<Id> {
+    let mut paths = BTreeSet::new();
+    let projects = data
+        .projects
+        .iter()
+        .filter_map(|(&id, p)| p.archived.then_some(id));
+    let filed = data
+        .snippets
+        .values()
+        .filter(|s| s.archived)
+        .filter_map(|s| s.project);
+    for id in projects.chain(filed) {
+        let mut cursor = Some(id);
+        while let Some(id) = cursor {
+            if !paths.insert(id) {
+                break;
+            }
+            cursor = data.projects.get(&id).and_then(|p| p.parent);
+        }
+    }
+    paths
 }
 
 fn order(items: &mut [(Id, String, i64)], sort: Sort) -> Vec<Id> {

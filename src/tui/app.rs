@@ -125,12 +125,7 @@ impl App {
     }
 
     pub fn sync(&mut self) {
-        self.filter.project = self.filter.project.filter(|id| {
-            self.data()
-                .projects
-                .get(id)
-                .is_some_and(|p| p.archived == self.filter.archived)
-        });
+        self.filter.retain_visible_project(self.vault.collection());
         let nav = self.nav();
         let snippet = self.snippet_id();
         self.navigation = self.navigation_items();

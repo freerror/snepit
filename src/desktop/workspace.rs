@@ -148,8 +148,7 @@ impl Workspace {
                 ui.add(egui::TextEdit::singleline(&mut self.filter.content).hint_text("Find content").desired_width(145.0));
                 if ui.add(egui::TextEdit::singleline(&mut self.tags).hint_text("Filter tags (a, b)").desired_width(125.0)).changed() { self.filter.tags = parse_tags(&self.tags); }
                 if ui.checkbox(&mut self.filter.archived, "Archived").changed() {
-                    self.filter.project = None;
-                    self.sidebar_project = false;
+                    self.sync_project_scope();
                 }
                 egui::ComboBox::from_label("Sort")
                     .selected_text(match self.filter.sort { Sort::Name => "Name", Sort::Recent => "Recent" })
@@ -281,6 +280,11 @@ impl Workspace {
         if !item.notes.is_empty() { ui.label(&item.notes); }
     }
 
+    fn sync_project_scope(&mut self) {
+        self.filter.retain_visible_project(self.vault.collection());
+        if self.filter.project.is_none() { self.sidebar_project = false; }
+    }
+
     fn request_archive(&mut self, id: Id) {
         self.pending_archive = Some((id, !self.vault.collection().snippets[&id].archived));
         self.history.focused = false;
@@ -309,7 +313,7 @@ impl Workspace {
             item.archived = archive;
             Ok(())
         }) {
-            Ok(()) => self.history.invalidate(),
+            Ok(()) => { self.sync_project_scope(); self.history.invalidate(); },
             Err(e) => self.message = format!("{e:#}"),
         }
     }

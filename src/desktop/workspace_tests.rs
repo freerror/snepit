@@ -379,8 +379,16 @@ fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<(
             }],
         );
     };
+    click(&ctx, &mut app, "Tools / Build", PointerButton::Primary);
     for archived in [false, true] {
-        app.filter.archived = archived;
+        if archived {
+            click(&ctx, &mut app, "Archived", PointerButton::Primary);
+            assert_eq!(app.filter.project, Some(project));
+            click(&ctx, &mut app, "Tools", PointerButton::Primary);
+            assert_eq!(app.selected, Some(id));
+            click(&ctx, &mut app, "Tools / Build", PointerButton::Primary);
+            assert_eq!(app.filter.project, Some(project));
+        }
         let before = app.vault.history(id)?.len();
         key(&mut app, Key::R);
         key(&mut app, Key::R);
@@ -397,6 +405,10 @@ fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<(
             "Tools / Build"
         );
     }
+    assert_eq!(
+        app.filter.project, None,
+        "the last archived snippet was restored"
+    );
     Ok(())
 }
 
