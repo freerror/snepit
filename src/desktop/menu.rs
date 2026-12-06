@@ -187,7 +187,7 @@ pub fn command(ui: &mut Ui, label: &str, modifiers: egui::Modifiers, key: egui::
 fn shortcuts(ui: &mut Ui) {
     ui.heading("Keyboard shortcuts");
     ui.strong("Workspace");
-    ui.label("↑/k, ↓/j — Select snippet\na — Capture (add a child when a project row is selected)\ne — Edit selected project or snippet · Enter — Edit snippet\nAlt+P — New project under current project (root in All projects)\ny — Copy snippet (fill, preview & save if it has inputs) · r — Confirm archive / unarchive snippet\nShift+H — Focus revision history");
+    ui.label("←/h, →/l — Focus the adjacent pane · Tab / Shift+Tab — Cycle panes\n↑/k, ↓/j — Move within the focused pane · gg / Shift+G — First / last\n/ — Search the focused pane · Enter — Apply sidebar filter or edit snippet\na — Capture (add a child when a project row is highlighted)\ne — Edit highlighted context, project or snippet\nAlt+P — New project under current project (root in All projects)\ny — Copy snippet (fill, preview & save if it has inputs) · r — Confirm archive / unarchive snippet\nShift+H — Focus revision history");
     #[cfg(windows)]
     ui.label("Shift+T — Type the resolved snippet in the previous window. Enter confirms; the global shortcut stops typing.");
     ui.label("Right-click a context to edit its name and required tags, or choose New context. Esc cancels context edits.");

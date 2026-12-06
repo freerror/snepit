@@ -1,4 +1,9 @@
-use super::{code, menu::command, rows};
+use super::{
+    code,
+    menu::command,
+    navigation::{navigate, pressed},
+    rows,
+};
 mod viewer;
 use viewer::Viewer;
 
@@ -45,7 +50,6 @@ pub struct History {
     cursor: usize,
     pending_g: bool,
     query: String,
-    pub focused: bool,
     dialog: Option<Dialog>,
 }
 
@@ -114,43 +118,33 @@ impl History {
         self.dialog.is_some()
     }
 
-    pub fn panel(&mut self, ui: &mut egui::Ui, vault: &Vault, id: Id) -> Result<()> {
+    pub fn panel(&mut self, ui: &mut egui::Ui, vault: &Vault, id: Id, focused: bool) -> Result<()> {
         if self.error.is_none()
             && let Err(e) = self.sync(vault, id, ui.ctx())
         {
             self.error = Some(format!("Could not load history: {e:#}"));
         }
-        let scope = ui.scope(|ui| {
-            ui.heading(if self.focused {
-                "History (focused)"
-            } else {
-                "History (H)"
-            });
-            if let Some(error) = &self.error {
-                ui.label(error);
-                if ui.button("Retry").clicked() {
-                    self.error = None;
-                    ui.ctx().request_repaint();
-                }
-                return Ok(());
-            }
-            if self.target != Some(id) {
-                ui.label("Loading revisions…");
-                return Ok(());
-            }
-            self.list(ui, vault, id)
+        ui.heading(if focused {
+            "History (focused)"
+        } else {
+            "History (H)"
         });
-        if !self.modal_open() && ui.input(|i| i.pointer.any_pressed()) {
-            self.focused = ui.input(|i| {
-                i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| scope.response.rect.contains(p))
-            });
+        if let Some(error) = &self.error {
+            ui.label(error);
+            if ui.button("Retry").clicked() {
+                self.error = None;
+                ui.ctx().request_repaint();
+            }
+            return Ok(());
         }
-        scope.inner
+        if self.target != Some(id) {
+            ui.label("Loading revisions…");
+            return Ok(());
+        }
+        self.list(ui, vault, id, focused)
     }
 
-    fn list(&mut self, ui: &mut egui::Ui, vault: &Vault, id: Id) -> Result<()> {
+    fn list(&mut self, ui: &mut egui::Ui, vault: &Vault, id: Id, focused: bool) -> Result<()> {
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .desired_width(f32::INFINITY)
@@ -162,7 +156,12 @@ impl History {
         if search.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
             search.surrender_focus();
         }
-        let keys = self.focused && !self.modal_open() && !ui.ctx().wants_keyboard_input();
+        let keys = focused
+            && !self.modal_open()
+            && !ui.ctx().is_context_menu_open()
+            && !ui.memory(|m| m.any_popup_open())
+            && !search.lost_focus()
+            && !ui.ctx().wants_keyboard_input();
         if keys && pressed(ui.ctx(), Modifiers::NONE, Key::Slash) {
             search.request_focus();
         }
@@ -198,7 +197,6 @@ impl History {
             if response.clicked() || response.secondary_clicked() {
                 response.surrender_focus();
                 self.cursor = index;
-                self.focused = true;
             }
             menu_open |= response
                 .context_menu(|ui| {
@@ -213,7 +211,6 @@ impl History {
             action = revision_key(ui.ctx());
         }
         if let Some(action) = action {
-            self.focused = true;
             self.dialog = Some(dialog(vault, id, &matches[self.cursor].1, action)?);
         }
         Ok(())
@@ -245,38 +242,6 @@ impl History {
             self.dialog = None;
         }
         Ok(false)
-    }
-}
-
-fn pressed(ctx: &egui::Context, modifiers: Modifiers, key: Key) -> bool {
-    ctx.input_mut(|i| i.modifiers == modifiers && i.consume_key(modifiers, key))
-}
-
-fn navigate(ctx: &egui::Context, cursor: usize, last: usize, pending_g: &mut bool) -> usize {
-    if pressed(ctx, Modifiers::NONE, Key::G) {
-        *pending_g = !*pending_g;
-        return if *pending_g { cursor } else { 0 };
-    }
-    if ctx.input(|i| {
-        i.events.iter().any(|e| {
-            matches!(
-                e,
-                egui::Event::Key { pressed: true, .. }
-                    | egui::Event::PointerButton { pressed: true, .. }
-            )
-        })
-    }) {
-        *pending_g = false;
-    }
-    if pressed(ctx, Modifiers::SHIFT, Key::G) {
-        last
-    } else if pressed(ctx, Modifiers::NONE, Key::ArrowDown) || pressed(ctx, Modifiers::NONE, Key::J)
-    {
-        (cursor + 1).min(last)
-    } else if pressed(ctx, Modifiers::NONE, Key::ArrowUp) || pressed(ctx, Modifiers::NONE, Key::K) {
-        cursor.saturating_sub(1)
-    } else {
-        cursor
     }
 }
 

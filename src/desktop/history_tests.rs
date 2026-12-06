@@ -38,7 +38,7 @@ impl Screen {
         }
         self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                self.history.panel(ui, &self.vault, self.id).unwrap()
+                self.history.panel(ui, &self.vault, self.id, true).unwrap()
             });
             self.history.show_dialog(ctx, &mut self.vault).unwrap();
         })
@@ -157,7 +157,6 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     screen.id = id;
     screen.frame(None);
     assert_eq!(screen.history.entries.len(), 2);
-    screen.history.focused = true;
     screen.frame(Some((Modifiers::NONE, Key::J)));
     assert_eq!(screen.history.cursor, 1);
     assert!(!screen.history.modal_open());

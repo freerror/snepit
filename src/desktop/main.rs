@@ -10,6 +10,7 @@ mod menu;
 mod rows;
 mod theme;
 mod vault_location;
+mod navigation;
 mod workspace;
 #[cfg(windows)]
 mod tray;

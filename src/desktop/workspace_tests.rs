@@ -453,6 +453,7 @@ fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<(
             click(&ctx, &mut app, "Tools / Build", PointerButton::Primary);
             assert_eq!(app.filter.project, Some(project));
         }
+        key(&mut app, Key::L); // Archive the snippet, not the highlighted project.
         let before = app.vault.history(id)?.len();
         key(&mut app, Key::R);
         key(&mut app, Key::R);
@@ -519,6 +520,96 @@ fn context_menu_edits_the_clicked_filter_and_validates_new_contexts() -> Result<
     click(&ctx, &mut app, "Cancel (Esc)", Primary);
     assert!(app.context_editor.is_none());
     assert_eq!(app.vault.collection().contexts[2].name, "Lab");
+    Ok(())
+}
+
+#[test]
+fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    let (mut project, mut first, mut last) = (0, 0, 0);
+    vault.update(|c| {
+        project = c.add_project(Project {
+            title: "Tools".into(),
+            ..Default::default()
+        });
+        first = c.add_snippet(Snippet {
+            title: "A".into(),
+            ..Default::default()
+        });
+        last = c.add_snippet(Snippet {
+            title: "B".into(),
+            project: Some(project),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    frame(&ctx, &mut app, vec![]);
+    let press = |app: &mut Workspace, key, modifiers| {
+        let input = RawInput {
+            modifiers,
+            events: vec![Event::Key {
+                key,
+                modifiers,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.show(ctx));
+    };
+    let key = |app: &mut Workspace, k| press(app, k, Modifiers::NONE);
+    key(&mut app, Key::ArrowDown);
+    assert_eq!(app.selected, Some(last));
+    key(&mut app, Key::K);
+    key(&mut app, Key::ArrowLeft);
+    key(&mut app, Key::J);
+    assert_eq!((app.pane, app.nav), (Pane::Sidebar, Nav::Context(Some(0))));
+    assert_eq!((app.filter.context, app.selected), (None, Some(first)));
+    key(&mut app, Key::Enter);
+    assert_eq!(app.filter.context, Some(0));
+    key(&mut app, Key::ArrowUp);
+    key(&mut app, Key::Enter);
+    press(&mut app, Key::G, Modifiers::SHIFT);
+    assert_eq!(app.nav, Nav::Project(Some(project)));
+    assert_eq!(app.filter.project, None);
+    key(&mut app, Key::Y);
+    key(&mut app, Key::R);
+    assert!(app.message.is_empty() && app.pending_archive.is_none());
+    key(&mut app, Key::A);
+    assert!(
+        matches!(app.editor.as_ref().unwrap().updated(), Draft::Project(None, p) if p.parent == Some(project))
+    );
+    app.finish(Action::Park)?;
+    key(&mut app, Key::Enter);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(
+        (app.pane, app.filter.project, app.selected),
+        (Pane::Snippets, Some(project), Some(last))
+    );
+    for (k, pane) in [
+        (Key::Tab, Pane::History),
+        (Key::Tab, Pane::Sidebar),
+        (Key::ArrowRight, Pane::Snippets),
+        (Key::H, Pane::Sidebar),
+        (Key::L, Pane::Snippets),
+    ] {
+        key(&mut app, k);
+        assert_eq!(app.pane, pane, "{k:?}");
+        assert!(!ctx.wants_keyboard_input());
+    }
+    press(&mut app, Key::Tab, Modifiers::SHIFT);
+    assert_eq!(app.pane, Pane::Sidebar);
+    key(&mut app, Key::G);
+    key(&mut app, Key::G);
+    assert_eq!(app.nav, Nav::Context(None));
+    key(&mut app, Key::Slash);
+    frame(&ctx, &mut app, vec![Event::Text("jkhl".into())]);
+    key(&mut app, Key::L);
+    key(&mut app, Key::Tab);
+    assert_eq!((&*app.projects, app.pane), ("jkhl", Pane::Sidebar));
     Ok(())
 }
 

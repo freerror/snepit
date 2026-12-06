@@ -1,5 +1,6 @@
 use super::{editor::{Action, ContextEditor, Editor}, history::History, menu::command, rows};
-use super::fill::Output;
+use super::{fill::Output, navigation::{Nav, Pane, navigate, pressed}};
+mod pane_keys;
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
 use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Filter, Sort}};
@@ -14,7 +15,11 @@ pub struct Workspace {
     projects: String,
     tags: String,
     selected: Option<Id>,
-    sidebar_project: bool,
+    pane: Pane,
+    nav: Nav,
+    pending_g: bool,
+    scroll_cursor: bool,
+    widget_had_focus: bool,
     focus_title: bool,
     editor: Option<Editor>,
     context_editor: Option<ContextEditor>,
@@ -30,7 +35,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { #[cfg(windows)] type_request: None, vault, filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
-            sidebar_project: false, focus_title: false, editor: None, context_editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
+            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, discard: false, pending_archive: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -64,7 +69,7 @@ impl Workspace {
                 let doc = editor.updated();
                 let mut selected = None;
                 self.vault.update(|c| { selected = c.apply_draft(doc)?; Ok(()) })?;
-                if selected.is_some() { self.selected = selected; self.sidebar_project = false; }
+                if selected.is_some() { self.selected = selected; self.pane = Pane::Snippets; }
                 self.history.invalidate();
                 self.message = "Saved to encrypted history.".into();
             }
@@ -79,18 +84,43 @@ impl Workspace {
         Ok(())
     }
 
+    fn sidebar(&mut self, ui: &mut egui::Ui) -> (Vec<Id>, bool) {
+        self.focus_on_click(ui, Pane::Sidebar);
+        ui.heading(if self.pane == Pane::Sidebar { "Contexts (focused)" } else { "Contexts" });
+        let mut menu_open = false;
+        egui::ScrollArea::vertical().id_salt("contexts").max_height(ui.available_height() * 0.4).show(ui, |ui| {
+            menu_open |= self.context_row(ui, None);
+            for i in 0..self.vault.collection().contexts.len() {
+                menu_open |= self.context_row(ui, Some(i));
+            }
+        });
+        ui.separator();
+        ui.heading("Projects");
+        ui.add(egui::TextEdit::singleline(&mut self.projects).id("project search".into()).hint_text("Find project"));
+        let projects = self.filter.projects(self.vault.collection(), &self.projects);
+        if let Nav::Project(Some(id)) = self.nav && !projects.contains(&id) { self.nav = Nav::Project(None); }
+        menu_open |= self.project_row(ui, None, "All projects");
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for &id in &projects {
+                let path = self.vault.collection().project_path(id);
+                menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(id), &path)).inner;
+            }
+        });
+        (projects, menu_open)
+    }
+
     fn context_row(&mut self, ui: &mut egui::Ui, index: Option<usize>) -> bool {
         let contexts = &self.vault.collection().contexts;
         let name = index.map_or("All contexts", |i| contexts[i].name.as_str());
         let row = rows::value(ui, &mut self.filter.context, index, name)
             .on_hover_text("Right-click for context actions");
-        if row.clicked() { self.sidebar_project = false; }
+        self.sidebar_cursor(ui, &row, Nav::Context(index));
         row.context_menu(|ui| {
             if command(ui, "New context [a]", Modifiers::NONE, Key::A) {
                 self.context_editor = Some(ContextEditor::new(None));
             }
             if let Some(i) = index && command(ui, "Edit context [e]", Modifiers::NONE, Key::E) {
-                self.context_editor = Some(ContextEditor::new(Some((i, &contexts[i]))));
+                self.context_editor = Some(ContextEditor::new(Some((i, &self.vault.collection().contexts[i]))));
             }
         }).is_some()
     }
@@ -99,7 +129,7 @@ impl Workspace {
     fn project_row(&mut self, ui: &mut egui::Ui, id: Option<Id>, title: &str) -> bool {
         let row = rows::value(ui, &mut self.filter.project, id, title)
             .on_hover_text("Right-click for project actions");
-        if row.clicked() { self.sidebar_project = id.is_some(); }
+        self.sidebar_cursor(ui, &row, Nav::Project(id));
         row.context_menu(|ui| {
             let active = self.vault.collection().check_active_destination(id).is_ok();
             let (label, mods, key) = if id.is_some() { ("New child project [a]", Modifiers::NONE, Key::A) } else { ("New project [Alt+P]", Modifiers::ALT, Key::P) };
@@ -133,6 +163,11 @@ impl Workspace {
     }
 
     pub fn show(&mut self, ctx: &egui::Context) {
+        self.workspace(ctx);
+        self.widget_had_focus = ctx.wants_keyboard_input();
+    }
+
+    fn workspace(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
             ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
         });
@@ -164,31 +199,13 @@ impl Workspace {
                 }
             }); });
         }
-        let mut sidebar_menu_open = false;
-        egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| {
-            ui.heading("Contexts");
-            egui::ScrollArea::vertical().id_salt("contexts").max_height(ui.available_height() * 0.4).show(ui, |ui| {
-                sidebar_menu_open |= self.context_row(ui, None);
-                for i in 0..self.vault.collection().contexts.len() {
-                    sidebar_menu_open |= self.context_row(ui, Some(i));
-                }
-            });
-            ui.separator();
-            ui.heading("Projects");
-            ui.add(egui::TextEdit::singleline(&mut self.projects).hint_text("Find project"));
-            sidebar_menu_open |= self.project_row(ui, None, "All projects");
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for id in self.filter.projects(self.vault.collection(), &self.projects) {
-                    let path = self.vault.collection().project_path(id);
-                    sidebar_menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(id), &path)).inner;
-                }
-            });
-        });
+        let (projects, sidebar_menu_open) = egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| self.sidebar(ui)).inner;
         egui::TopBottomPanel::top("search").show(ctx, |ui| {
+            self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal_wrapped(|ui| {
                 let title = ui.add(egui::TextEdit::singleline(&mut self.filter.title).id(egui::Id::new("title search")).hint_text("Find title").desired_width(145.0));
                 if self.focus_title && self.pending_archive.is_none() && !self.history.modal_open() {
-                    self.history.focused = false;
+                    self.pane = Pane::Snippets;
                     title.request_focus();
                     self.focus_title = false;
                 }
@@ -211,7 +228,8 @@ impl Workspace {
         let width = ctx.style().spacing.text_edit_width;
         egui::SidePanel::right("properties").default_width(width).max_width(width).show(ctx, |ui| self.properties_panel(ui));
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
+            self.focus_on_click(ui, Pane::Snippets);
+            ui.horizontal(|ui| { ui.heading(format!("Snippets ({}){}", ids.len(), if self.pane == Pane::Snippets { " · focused" } else { "" })); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -221,7 +239,7 @@ impl Workspace {
                 }
             });
         });
-        if self.context_editor.is_none() && !sidebar_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids); }
+        if self.context_editor.is_none() && !sidebar_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids, &projects); }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
@@ -235,12 +253,12 @@ impl Workspace {
         let preview = super::code::preview(ui, item);
         let pressed = super::feedback::pressed(ui.ctx(), super::feedback::Target::Row(id));
         let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, pressed);
+        if self.pane == Pane::Snippets && self.selected == Some(id) && std::mem::take(&mut self.scroll_cursor) { row.scroll_to_me(None); }
         if copied { self.copy_snippet(ui.ctx(), id); }
         if row.clicked() {
             row.surrender_focus();
             self.selected = Some(id);
-            self.sidebar_project = false;
-            self.history.focused = false;
+            self.pane = Pane::Snippets;
             ui.ctx().request_repaint();
         }
         row.context_menu(|ui| {
@@ -254,25 +272,13 @@ impl Workspace {
         }).is_some()
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id]) {
-        if self.selected.is_none() { self.history.focused = false; }
-        if ctx.wants_keyboard_input() || self.editor.is_some() || self.fill.is_some() || self.pending_archive.is_some() || self.history.modal_open() { return; }
-        if self.selected.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, Key::H)) { self.history.focused = true; }
-        let key = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
-        if self.history.focused {
-            if key(Key::H) || key(Key::Escape) || key(Key::ArrowLeft) { self.history.focused = false; }
-            return;
-        }
-        if ctx.input_mut(|i| i.modifiers == Modifiers::ALT && i.consume_key(Modifiers::ALT, Key::P)) { self.create(true, self.filter.project); return; }
-        if self.sidebar_project && key(Key::E) && let Some(id) = self.filter.project {
-            self.edit(Draft::Project(Some(id), self.vault.collection().projects[&id].clone()));
-            return;
-        }
-        if key(Key::A) { self.create(self.sidebar_project && self.filter.project.is_some(), self.filter.project); }
+    fn snippet_keys(&mut self, ctx: &egui::Context, ids: &[Id]) {
+        let key = |k| pressed(ctx, Modifiers::NONE, k);
+        if key(Key::A) { self.create(false, self.filter.project); return; }
         if let Some(id) = self.selected {
             let index = ids.iter().position(|&x| x == id).unwrap();
-            if key(Key::J) || key(Key::ArrowDown) { self.selected = ids.get(index + 1).copied().or(Some(id)); self.sidebar_project = false; }
-            if key(Key::K) || key(Key::ArrowUp) { self.selected = Some(ids[index.saturating_sub(1)]); self.sidebar_project = false; }
+            let next = navigate(ctx, index, ids.len() - 1, &mut self.pending_g);
+            if next != index { self.selected = Some(ids[next]); self.scroll_cursor = true; ctx.request_repaint(); }
             if key(Key::E) || key(Key::Enter) { self.edit_snippet(id); }
             if key(Key::Y) { self.copy_snippet(ctx, id); }
             #[cfg(windows)]
@@ -324,14 +330,15 @@ impl Workspace {
     fn properties_panel(&mut self, ui: &mut egui::Ui) {
         // Keep the dragged width even when the empty-state label is the only content.
         ui.set_min_width(ui.available_width());
-        ui.heading("Properties");
+        self.focus_on_click(ui, Pane::History);
+        ui.heading(if self.pane == Pane::History { "Properties (focused)" } else { "Properties" });
         let Some(id) = self.selected else { ui.weak("Select a snippet."); return };
         egui::ScrollArea::vertical().id_salt("metadata").max_height(ui.available_height() * 0.4).show(ui, |ui| {
             self.properties(ui, id);
         });
         ui.separator();
         egui::ScrollArea::vertical().id_salt("revisions").show(ui, |ui| {
-            if let Err(e) = self.history.panel(ui, &self.vault, id) { self.message = format!("{e:#}"); }
+            if let Err(e) = self.history.panel(ui, &self.vault, id, self.pane == Pane::History && self.pending_archive.is_none()) { self.message = format!("{e:#}"); }
         });
     }
 
@@ -347,12 +354,11 @@ impl Workspace {
 
     fn sync_project_scope(&mut self) {
         self.filter.retain_visible_project(self.vault.collection());
-        if self.filter.project.is_none() { self.sidebar_project = false; }
     }
 
     fn request_archive(&mut self, id: Id) {
         self.pending_archive = Some((id, !self.vault.collection().snippets[&id].archived));
-        self.history.focused = false;
+        self.pane = Pane::Snippets;
     }
 
     fn archive_dialog(&mut self, ctx: &egui::Context) {
