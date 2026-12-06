@@ -234,8 +234,9 @@ impl History {
                     ui.set_width((ctx.screen_rect().width() * 0.75).min(900.0));
                     ui.heading(title);
                     egui::ScrollArea::both().max_height(ctx.screen_rect().height() * 0.65).show(ui, |ui| { ui.label(code::layout(ui, body, language)); });
-                    if ui.button("Copy (y)").clicked() || pressed(ctx, Modifiers::NONE, Key::Y) {
-                        self.copy_error = copy.render(vault.collection(), body).map(|text| ctx.copy_text(text)).err().map(|e| e.to_string());
+                    let target = super::feedback::Target::Revision;
+                    if ui.add(egui::Button::new("Copy (y)").selected(super::feedback::pressed(ctx, target))).clicked() || pressed(ctx, Modifiers::NONE, Key::Y) {
+                        self.copy_error = copy.render(vault.collection(), body).map(|text| super::feedback::copy(ctx, text, target)).err().map(|e| e.to_string());
                     }
                     if let Some(error) = &self.copy_error { ui.label(error); }
                     (ui.button("Close (Esc)").clicked(), false)

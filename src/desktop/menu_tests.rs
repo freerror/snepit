@@ -1,5 +1,5 @@
 use super::*;
-use egui::{FullOutput, Key, Modifiers, Pos2, RawInput, Rect};
+use egui::{FullOutput, Key, Modifiers, Pos2, RawInput, Rect, Theme};
 
 #[derive(Default)]
 struct Screen {
@@ -103,12 +103,25 @@ fn edit_menu_targets_the_original_field_and_selection() {
 #[test]
 fn view_switches_theme_and_escape_only_closes_help_or_menu() {
     let mut screen = Screen::default();
+    for scheme in snepit::appearance::Scheme::ALL {
+        screen.click("View");
+        screen.click(scheme.name());
+        let [r, g, b] = scheme.palette().canvas;
+        assert_eq!(
+            screen.ctx.style().visuals.panel_fill,
+            egui::Color32::from_rgb(r, g, b)
+        );
+    }
     screen.click("View");
     screen.click("Light mode");
     assert_eq!(screen.ctx.theme(), Theme::Light);
     screen.click("View");
     screen.click("Dark mode");
     assert_eq!(screen.ctx.theme(), Theme::Dark);
+    assert_eq!(
+        screen.ctx.style().visuals.panel_fill,
+        egui::Visuals::dark().panel_fill
+    );
     screen.click("Help");
     screen.click("Shortcuts");
     assert!(matches!(screen.menu.help, Some(Help::Shortcuts)));

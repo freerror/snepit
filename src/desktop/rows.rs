@@ -1,5 +1,8 @@
 use eframe::egui::{self, Response, Sense, TextStyle, Ui, WidgetInfo, WidgetText, WidgetType};
 
+// nf-fa-copy from the bundled Nerd Font.
+pub const COPY_ICON: &str = "\u{f0c5}";
+
 /// A single hit target for the entire row, including its optional snippet preview.
 pub fn row(
     ui: &mut Ui,
@@ -15,9 +18,15 @@ pub fn snippet(
     selected: bool,
     title: &str,
     preview: egui::text::LayoutJob,
-    copy_icon: &str,
+    pressed: bool,
 ) -> (Response, bool) {
-    draw_row(ui, selected, title, Some(preview), Some(copy_icon))
+    draw_row(
+        ui,
+        selected,
+        title,
+        Some(preview),
+        Some((COPY_ICON, pressed)),
+    )
 }
 
 fn row_heading(ui: &Ui, title: &str, width: f32, snippet: bool) -> std::sync::Arc<egui::Galley> {
@@ -41,7 +50,7 @@ fn draw_row(
     selected: bool,
     title: &str,
     preview: Option<egui::text::LayoutJob>,
-    copy_icon: Option<&str>,
+    copy_icon: Option<(&str, bool)>,
 ) -> (Response, bool) {
     let width = ui.available_width();
     let icon_size = ui.spacing().interact_size.y.min(width);
@@ -94,12 +103,16 @@ fn draw_row(
     if detail.is_some() {
         preview_surface(ui, frame);
     }
-    let copy = copy_icon.map(|icon| {
+    let copy = copy_icon.map(|(icon, pressed)| {
         let corner = frame.right_top() + egui::vec2(-INSET - icon_size, INSET);
-        let bounds = egui::Rect::from_min_size(corner, egui::Vec2::splat(icon_size));
+        let bounds = egui::Rect::from_min_size(corner, egui::Vec2::splat(icon_size))
+            .shrink(if pressed { 1.0 } else { 0.0 });
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
         let button = child
-            .add_sized(bounds.size(), egui::Button::new(icon).frame(false))
+            .add_sized(
+                bounds.size(),
+                egui::Button::new(icon).frame(true).selected(pressed),
+            )
             .on_hover_text("Copy snippet content");
         button.widget_info(|| {
             WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("Copy {title}"))
@@ -187,7 +200,7 @@ mod tests {
                         preview.sections.iter().all(|s| s.format.font_id.size
                             < TextStyle::Monospace.resolve(ui.style()).size)
                     );
-                    snippet(ui, false, "Title", preview, "C");
+                    snippet(ui, false, "Title", preview, false);
                 });
             });
         let (clip, text) = out
@@ -223,7 +236,7 @@ mod tests {
             let out = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let preview = super::super::code::preview(ui, &item);
-                    snippet(ui, true, &item.title, preview, "C");
+                    snippet(ui, true, &item.title, preview, false);
                 });
             });
             let (clip, text) = out
@@ -288,7 +301,7 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let preview = super::super::code::layout(ui, "preview", "Plain text");
-                        bounds = snippet(ui, selected, "Title", preview, "C").0.rect;
+                        bounds = snippet(ui, selected, "Title", preview, false).0.rect;
                     });
                 },
             );
@@ -296,7 +309,7 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.job.text == "C" => {
+                    egui::Shape::Text(t) if t.galley.job.text == COPY_ICON => {
                         Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
                     }
                     _ => None,

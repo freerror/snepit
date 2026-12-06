@@ -3,10 +3,12 @@
 mod code;
 mod editor;
 mod export;
+mod feedback;
 mod fill;
 mod history;
 mod menu;
 mod rows;
+mod theme;
 mod workspace;
 
 #[cfg(all(test, windows))]
@@ -153,6 +155,7 @@ impl eframe::App for Desktop {
             },
             Screen::Open(app) => app.show(ctx),
         }
+        feedback::paint(ctx);
     }
 }
 

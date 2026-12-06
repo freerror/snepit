@@ -1,4 +1,5 @@
 mod app;
+mod appearance;
 mod edit;
 mod help;
 mod history;
@@ -22,7 +23,7 @@ use ratatui::{Terminal, backend::CrosstermBackend, buffer::Buffer};
 use snepit::Vault;
 use std::{
     io::{self, Write},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct RestoreTerminal;
@@ -56,7 +57,16 @@ pub fn run(vault: Vault) -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(vault);
     while !app.quit {
-        let drawn = terminal.draw(|frame| view::draw(frame, &mut app))?;
+        let mut underlying = None;
+        app.copy_until = app.copy_until.filter(|end| *end > Instant::now());
+        let drawn = terminal.draw(|frame| {
+            view::draw(frame, &mut app);
+            if app.copy_until.is_some() {
+                // Mouse selection copies the underlying text, never the toast.
+                underlying = Some(frame.buffer_mut().clone());
+                appearance::copied(frame, &app);
+            }
+        })?;
         // Paint the first frame before scheduling a cold history scan.
         let loading = app.history_loading();
         app.start_history();
@@ -67,10 +77,19 @@ pub fn run(vault: Vault) -> Result<()> {
             if app.poll_history() {
                 break;
             }
-            if app.history_loading() && !event::poll(Duration::from_millis(75))? {
+            let history_poll = app.history_loading().then_some(Duration::from_millis(75));
+            let expiry = app
+                .copy_until
+                .map(|end| end.saturating_duration_since(Instant::now()));
+            if expiry == Some(Duration::ZERO) {
+                break;
+            }
+            if let Some(wait) = history_poll.into_iter().chain(expiry).min()
+                && !event::poll(wait)?
+            {
                 continue;
             }
-            if read_input(&mut app, drawn.buffer)? {
+            if read_input(&mut app, underlying.as_ref().unwrap_or(drawn.buffer))? {
                 break;
             }
         }
@@ -86,6 +105,7 @@ pub fn run(vault: Vault) -> Result<()> {
                 STANDARD.encode(text)
             )?;
             terminal.backend_mut().flush()?;
+            app.copy_until = Some(Instant::now() + snepit::appearance::COPY_FLASH);
         }
     }
     Ok(())

@@ -77,6 +77,7 @@ impl App {
         }
         match key.code {
             K::Char('q') => self.quit = true,
+            K::Char('T') => self.next_theme(),
             K::Char('?') => self.modal = Some(Modal::help()),
             K::Tab => {
                 self.focus = match self.focus {

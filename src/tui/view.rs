@@ -37,7 +37,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_header(frame, app, header);
     draw_body(frame, app, body);
     let footer_text = format!(
-        "{}\n? help  •  a {}  •  w projects  •  / search  •  q quit",
+        "{}\n? help  •  T theme  •  a {}  •  w projects  •  / search  •  q quit",
         line(&app.notice),
         if app.focused_project().is_some() {
             "add subproject"
@@ -56,6 +56,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         app.copy_button = draw_copy(frame, app.lists[1]);
     }
     app.pointer.highlight(frame.buffer_mut());
+    super::appearance::tint(frame.buffer_mut(), app.scheme);
 }
 
 /// Draw on the top border, leaving its right corner intact. Only the label is clickable.

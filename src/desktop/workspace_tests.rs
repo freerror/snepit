@@ -1,4 +1,5 @@
 use super::*;
+use crate::rows::COPY_ICON;
 use egui::{Context, Event, FullOutput, Modifiers, PointerButton, RawInput, Rect};
 
 #[cfg(windows)]
@@ -206,27 +207,35 @@ fn fill_previews_then_saves_and_copies_only_on_confirmation() -> Result<()> {
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
+    let key = |key, pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
     for confirm in [false, true] {
         begin_fill(&ctx, &mut app, body, confirm);
         frame(&ctx, &mut app, vec![]);
-        click(&ctx, &mut app, "Next", Primary); // required: stays on Name
+        click(&ctx, &mut app, "Next [Enter]", Primary); // required: stays on Name
         frame(&ctx, &mut app, vec![]);
         frame(&ctx, &mut app, vec![Event::Text("A&B".into())]);
-        let out = click_nth(&ctx, &mut app, "Next", 0, Primary);
+        let out = frame(&ctx, &mut app, vec![key(Key::Enter, true)]);
         assert_eq!(copied(&out), None);
-        let preview = frame(&ctx, &mut app, vec![]);
+        // Repeated Enter from the input page must not confirm the preview.
+        let held = frame(&ctx, &mut app, vec![key(Key::Enter, true)]);
+        assert_eq!(copied(&held), None);
+        let preview = frame(&ctx, &mut app, vec![key(Key::Enter, false)]);
         assert!(
             preview.shapes.iter().any(
                 |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "A&B / A&B")
             )
         );
         assert_eq!(app.vault.collection().snippets.len(), 1);
-        let out = click_nth(
+        let out = frame(
             &ctx,
             &mut app,
-            if confirm { "Save & copy" } else { "Cancel" },
-            0,
-            Primary,
+            vec![key(if confirm { Key::Enter } else { Key::Escape }, true)],
         );
         assert_eq!(copied(&out), confirm.then_some("A&B / A&B"));
         assert!(app.fill.is_none());
@@ -268,7 +277,13 @@ fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
         c.projects.get_mut(&project).unwrap().archived = true;
         Ok(())
     })?;
-    let out = click_nth(&ctx, &mut app, "Save & copy", 0, PointerButton::Primary);
+    let out = click_nth(
+        &ctx,
+        &mut app,
+        "Save & copy [Enter]",
+        0,
+        PointerButton::Primary,
+    );
     assert!(app.message.starts_with("Not copied:"));
     assert_eq!(copied(&out), None);
     assert_eq!(app.vault.collection().snippets.len(), 1);

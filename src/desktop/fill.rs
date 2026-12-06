@@ -68,29 +68,86 @@ impl Fill {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             return Action::Cancel;
         }
-        let mut action = Action::Stay;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Fill, copy & save");
-            ui.label("Only confirm if you want these answers in the encrypted revision history and on your clipboard.");
-            if let Some(body) = &self.preview {
-                ui.label("New snippet title");
-                let title = ui.text_edit_singleline(&mut self.title);
-                if std::mem::take(&mut self.focus) { title.request_focus(); }
-                ui.label("Exact result (not executed)");
-                egui::ScrollArea::both().max_height(ui.available_height() * 0.65).show(ui, |ui| { ui.add(egui::Label::new(egui::RichText::new(body).monospace()).extend()); });
-                if ui.add_enabled(!self.title.trim().is_empty(), egui::Button::new("Save & copy")).clicked() { action = Action::Confirm; }
-            } else {
-                self.prompt(ui);
-            }
-            if !self.error.is_empty() { ui.label(&self.error); }
-            if ui.button("Cancel").clicked() { action = Action::Cancel; }
-        });
-        action
+        // Read before the title/answer field consumes Enter. A held key must not
+        // advance the last input and immediately confirm the new preview.
+        let enter = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none())));
+        egui::CentralPanel::default()
+            .show(ctx, |ui| {
+                ui.add_space(12.0);
+                ui.colored_label(ui.visuals().hyperlink_color, "SNIPPET TEMPLATE");
+                let review = self.preview.is_some();
+                if review {
+                    self.review(ui);
+                } else {
+                    self.prompt(ui);
+                }
+                if !self.error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &self.error);
+                }
+                ui.add_space(8.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    let enabled = !review || !self.title.trim().is_empty();
+                    let label = if review {
+                        "Save & copy [Enter]"
+                    } else {
+                        "Next [Enter]"
+                    };
+                    let button = egui::Button::new(label).fill(ui.visuals().selection.bg_fill);
+                    let next = ui.add_enabled(enabled, button).clicked();
+                    if ui.button("Cancel [Esc]").clicked() {
+                        return Action::Cancel;
+                    }
+                    if enabled && (next || enter) {
+                        if review {
+                            return Action::Confirm;
+                        }
+                        self.error = self
+                            .advance()
+                            .err()
+                            .map_or_else(String::new, |e| e.to_string());
+                        self.focus = true;
+                    }
+                    Action::Stay
+                })
+                .inner
+            })
+            .inner
+    }
+
+    fn review(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Review snippet");
+        ui.add_space(8.0);
+        let label = ui.strong("Title");
+        let field = ui
+            .add(egui::TextEdit::singleline(&mut self.title).desired_width(f32::INFINITY))
+            .labelled_by(label.id);
+        if std::mem::take(&mut self.focus) {
+            field.request_focus();
+        }
+        ui.add_space(6.0);
+        ui.strong("Preview");
+        egui::Frame::group(ui.style())
+            .fill(ui.visuals().code_bg_color)
+            .show(ui, |ui| {
+                egui::ScrollArea::both()
+                    .max_height(ui.available_height() * 0.60)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(self.preview.as_deref().unwrap_or_default())
+                                    .monospace(),
+                            )
+                            .extend(),
+                        );
+                    });
+            });
     }
 
     fn prompt(&mut self, ui: &mut egui::Ui) {
         let input = &self.plan.inputs()[self.answers.len()];
-        ui.label(format!(
+        let label = ui.heading(&input.label);
+        ui.weak(format!(
             "Input {} of {} · {}",
             self.answers.len() + 1,
             self.plan.inputs().len(),
@@ -100,7 +157,7 @@ impl Fill {
                 "optional"
             }
         ));
-        let label = ui.label(&input.label);
+        ui.add_space(6.0);
         let response = ui
             .add(
                 egui::TextEdit::singleline(&mut self.field)
@@ -110,15 +167,6 @@ impl Fill {
             .labelled_by(label.id);
         if std::mem::take(&mut self.focus) {
             response.request_focus();
-        }
-        if ui.button("Next").clicked()
-            || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-        {
-            self.error = self
-                .advance()
-                .err()
-                .map_or_else(String::new, |e| e.to_string());
-            self.focus = true;
         }
     }
 
@@ -144,7 +192,7 @@ impl Fill {
             });
             Ok(())
         })?;
-        ctx.copy_text(body.clone());
+        super::feedback::copy(ctx, body.clone(), super::feedback::Target::Row(id));
         Ok(id)
     }
 }

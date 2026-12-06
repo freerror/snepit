@@ -1,10 +1,11 @@
-use eframe::egui::{self, Button, Context, Event, Id, TextEdit, Theme, Ui, ViewportCommand};
+use eframe::egui::{self, Button, Context, Event, Id, TextEdit, Ui, ViewportCommand};
 
 use super::export::ExportDialog;
 use snepit::Vault;
 
 #[derive(Default)]
 pub struct Menu {
+    scheme: Option<snepit::appearance::Scheme>,
     field: Option<Id>,
     clipboard_focus: Option<Id>,
     help: Option<Help>,
@@ -105,17 +106,7 @@ impl Menu {
             }
         });
         ui.menu_button("Edit", |ui| self.clipboard(ui));
-        ui.menu_button("View", |ui| {
-            for (theme, label) in [(Theme::Dark, "Dark mode"), (Theme::Light, "Light mode")] {
-                if ui
-                    .selectable_label(ui.ctx().theme() == theme, label)
-                    .clicked()
-                {
-                    ui.ctx().set_theme(theme);
-                    ui.close_menu();
-                }
-            }
-        });
+        ui.menu_button("View", |ui| super::theme::picker(ui, &mut self.scheme));
         ui.menu_button("Help", |ui| {
             for (page, label) in [
                 (Help::Shortcuts, "Shortcuts"),

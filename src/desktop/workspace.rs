@@ -7,9 +7,6 @@ use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, p
 #[path = "workspace_tests.rs"]
 mod tests;
 
-// nf-fa-copy from the bundled Nerd Font.
-const COPY_ICON: &str = "\u{f0c5}";
-
 pub struct Workspace {
     vault: Vault,
     filter: Filter,
@@ -188,7 +185,8 @@ impl Workspace {
     fn snippet_row(&mut self, ui: &mut egui::Ui, id: Id) -> bool {
         let item = &self.vault.collection().snippets[&id];
         let preview = super::code::preview(ui, item);
-        let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, COPY_ICON);
+        let pressed = super::feedback::pressed(ui.ctx(), super::feedback::Target::Row(id));
+        let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, pressed);
         if copied { self.copy_snippet(ui.ctx(), id); }
         if row.clicked() {
             row.surrender_focus();
@@ -252,7 +250,7 @@ impl Workspace {
                 }
                 plan.render(&[])?
             } else { item.body.clone() };
-            ctx.copy_text(text);
+            super::feedback::copy(ctx, text, super::feedback::Target::Row(id));
             self.message = format!("Copied {}.", item.title);
             Ok(())
         })();
