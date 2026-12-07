@@ -72,7 +72,26 @@ pub struct Context {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Draft {
     Snippet(Option<Id>, Snippet),
-    Project(Option<Id>, Project),
+    Project(
+        Option<Id>,
+        Project,
+        #[serde(default, skip_serializing_if = "Option::is_none")] Option<String>,
+    ),
+}
+
+impl Draft {
+    /// An untouched parent follows the live project, even after a parked draft resumes.
+    pub fn parent_path(&self, data: &Collection) -> Option<String> {
+        let Self::Project(id, project, edited) = self else {
+            return None;
+        };
+        Some(edited.clone().unwrap_or_else(|| {
+            let parent = id
+                .and_then(|id| data.projects.get(&id))
+                .map_or(project.parent, |p| p.parent);
+            parent.map(|id| data.project_path(id)).unwrap_or_default()
+        }))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +171,11 @@ impl Collection {
                 Some(id)
             }
             Draft::Snippet(None, item) => Some(self.add_snippet(item)),
-            Draft::Project(Some(id), item) => {
+            Draft::Project(Some(id), item, path) => {
+                if let Some(path) = path {
+                    let parent = self.resolve_parent_path(&path)?;
+                    self.move_item(ItemTarget::Project(id), parent)?;
+                }
                 let live = self
                     .projects
                     .get_mut(&id)
@@ -161,13 +184,42 @@ impl Collection {
                 live.notes = item.notes;
                 None
             }
-            Draft::Project(None, item) => {
+            Draft::Project(None, mut item, path) => {
+                if let Some(path) = path {
+                    item.parent = self.resolve_parent_path(&path)?;
+                    self.check_active_destination(item.parent)?;
+                }
                 self.add_project(item);
                 None
             }
         };
         self.draft = None;
         Ok(snippet)
+    }
+
+    /// Match the displayed path, tolerating whitespace around separators. Never guess between duplicates.
+    fn resolve_parent_path(&self, input: &str) -> Result<Option<Id>> {
+        let path = input.trim();
+        if path.is_empty() {
+            return Ok(None);
+        }
+        let parts = path.split('/').map(str::trim);
+        let mut matches = self.projects.keys().copied().filter(|&id| {
+            self.project_path(id)
+                .split('/')
+                .map(str::trim)
+                .eq(parts.clone())
+        });
+        let id = matches.next().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Parent path not found. Enter an existing project path or leave it blank for root."
+            )
+        })?;
+        ensure!(
+            matches.next().is_none(),
+            "Ambiguous parent path. Use the project move picker to select a specific project."
+        );
+        Ok(Some(id))
     }
 
     pub fn project_path(&self, id: Id) -> String {
@@ -282,11 +334,11 @@ impl Collection {
     fn validate_draft(&self) -> Result<()> {
         let target_exists = match &self.draft {
             Some(Draft::Snippet(Some(id), _)) => self.snippets.contains_key(id),
-            Some(Draft::Project(Some(id), _)) => self.projects.contains_key(id),
+            Some(Draft::Project(Some(id), _, _)) => self.projects.contains_key(id),
             Some(Draft::Snippet(None, item)) => item
                 .project
                 .is_none_or(|id| self.projects.contains_key(&id)),
-            Some(Draft::Project(None, item)) => {
+            Some(Draft::Project(None, item, _)) => {
                 item.parent.is_none_or(|id| self.projects.contains_key(&id))
             }
             None => true,

@@ -10,7 +10,7 @@ use ratatui::{
     style::Style,
 };
 use ratatui_textarea::{CursorMove as C, TextArea};
-use snepit::model::{Context, Draft, parse_tags};
+use snepit::model::{Collection, Context, Draft, parse_tags};
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Document {
@@ -178,8 +178,8 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(document: Document, notes: bool, insert: bool) -> Self {
-        let mut fields = fields(&document);
+    pub fn new(document: Document, notes: bool, insert: bool, data: &Collection) -> Self {
+        let mut fields = fields(&document, data);
         if insert && !notes && matches!(&document, Document::Item(Draft::Snippet(None, _))) {
             fields[0].select_all();
         }
@@ -241,7 +241,7 @@ impl Editor {
                 field.text.cut();
             }
             K::Char('r') if key.modifiers.is_empty() => {
-                if let Document::Item(Draft::Project(Some(id), _)) = self.document {
+                if let Document::Item(Draft::Project(Some(id), _, _)) = self.document {
                     app.request_archive(super::modal::Target::Project(id))?;
                 }
             }
@@ -329,9 +329,10 @@ impl Editor {
                 replace(&mut snippet.body, value(2));
                 replace(&mut snippet.notes, value(3));
             }
-            Document::Item(Draft::Project(_, project)) => {
+            Document::Item(Draft::Project(_, project, path)) => {
                 replace(&mut project.title, trimmed(0));
-                replace(&mut project.notes, value(1));
+                if let Some(edited) = value(1) { *path = Some(edited); }
+                replace(&mut project.notes, value(2));
             }
             Document::Context(_, context) => {
                 replace(&mut context.name, trimmed(0));
@@ -349,7 +350,7 @@ fn replace<T>(target: &mut T, edited: Option<T>) {
     }
 }
 
-fn fields(document: &Document) -> Vec<Field> {
+fn fields(document: &Document, data: &Collection) -> Vec<Field> {
     let tags = |values: &std::collections::BTreeSet<String>| {
         values.iter().cloned().collect::<Vec<_>>().join(", ")
     };
@@ -360,8 +361,9 @@ fn fields(document: &Document) -> Vec<Field> {
             Field::new("Content", &snippet.body, true),
             Field::new("Notes", &snippet.notes, true),
         ],
-        Document::Item(Draft::Project(_, project)) => vec![
+        Document::Item(draft @ Draft::Project(_, project, _)) => vec![
             Field::new("Project title", &project.title, false),
+            Field::new("Parent path (existing project; blank for root)", &draft.parent_path(data).unwrap_or_default(), false),
             Field::new("Notes", &project.notes, true),
         ],
         Document::Context(_, context) => vec![

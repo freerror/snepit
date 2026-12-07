@@ -15,7 +15,7 @@ impl DestructiveAction {
             Self::DiscardDraft => {
                 let subject = match &data.draft {
                     Some(Draft::Snippet(_, s)) => format!("Snippet: {}", s.title),
-                    Some(Draft::Project(_, p)) => format!("Project: {}", p.title),
+                    Some(Draft::Project(_, p, _)) => format!("Project: {}", p.title),
                     None => {
                         app.confirmation = None;
                         return;

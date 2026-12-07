@@ -3,7 +3,7 @@ pub use context::ContextEditor;
 
 use super::code;
 use eframe::egui::{self, Key};
-use snepit::model::{Draft, parse_tags};
+use snepit::model::{Collection, Draft, parse_tags};
 
 struct Field {
     text: String,
@@ -58,6 +58,7 @@ enum InitialFocus { Cursor, SelectAll, Notes }
 
 pub struct Editor {
     original: Draft,
+    parent_path: Option<(String, Field)>,
     title: Field,
     body: Field,
     notes: Field,
@@ -71,22 +72,23 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(draft: Draft) -> Self {
+    pub fn new(draft: Draft, data: &Collection) -> Self {
         let capture = matches!(draft, Draft::Snippet(None, _));
-        let mut form = Self::resume(draft);
+        let mut form = Self::resume(draft, data);
         if capture { form.focus_title = Some(InitialFocus::SelectAll); }
         form
     }
 
-    pub fn resume(draft: Draft) -> Self {
+    pub fn resume(draft: Draft, data: &Collection) -> Self {
         let (title, notes, body, tags, language) = match &draft {
             Draft::Snippet(_, s) => (&s.title, &s.notes, s.body.as_str(), s.tags.iter().cloned().collect::<Vec<_>>().join(", "), s.language.clone()),
-            Draft::Project(_, p) => (&p.title, &p.notes, "", String::new(), None),
+            Draft::Project(_, p, _) => (&p.title, &p.notes, "", String::new(), None),
         };
         Self {
             title: Field::new(title, false), notes: Field::new(notes, true),
             body: Field::new(body, true), tags: Field::new(&tags, false),
             expand_on_copy: matches!(&draft, Draft::Snippet(_, s) if s.expand_on_copy),
+            parent_path: draft.parent_path(data).map(|path| { let field = Field::new(&path, false); (path, field) }),
             original: draft, language, language_search: String::new(), searching: false, focus_title: Some(InitialFocus::Cursor), rejected: false,
         }
     }
@@ -125,7 +127,13 @@ impl Editor {
                     s.tags = parse_tags(&self.tags.text);
                 }
             }
-            Draft::Project(_, p) => { self.title.apply(&mut p.title); self.notes.apply(&mut p.notes); }
+            Draft::Project(_, p, path) => {
+                self.title.apply(&mut p.title);
+                self.notes.apply(&mut p.notes);
+                if let Some((initial, field)) = &self.parent_path && field.editable && field.text != *initial {
+                    *path = Some(field.text.clone());
+                }
+            }
         }
         draft
     }
@@ -187,7 +195,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 if ui.button("Save (Ctrl+S)").clicked() { action = Some(Action::Save); }
                 if ui.button("Back / park changes (Esc)").clicked() { action = Some(Action::Park); }
-                if let Draft::Project(Some(id), _) = &self.original && ui.button("Archive / unarchive project…").clicked() {
+                if let Draft::Project(Some(id), _, _) = &self.original && ui.button("Archive / unarchive project…").clicked() {
                     action = Some(Action::ProjectArchive(*id));
                 }
             });
@@ -200,6 +208,9 @@ impl Editor {
                     let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
                     self.body.show_content(ui, language);
                     self.tags.show(ui, "Tags (comma-separated)");
+                }
+                if let Some((_, field)) = &mut self.parent_path {
+                    field.show(ui, "Parent path (existing project; blank for root)");
                 }
                 self.notes.show(ui, "Notes");
             });
@@ -216,11 +227,11 @@ mod tests {
         use snepit::{model::{Collection, Snippet}, template::CopyMode};
         let mut data = Collection::default();
         let id = data.add_snippet(Snippet { tags: parse_tags("work, rust"), ..Default::default() });
-        let mut form = Editor::new(Draft::Snippet(Some(id), data.snippets[&id].clone()));
+        let mut form = Editor::new(Draft::Snippet(Some(id), data.snippets[&id].clone()), &data);
         assert!(!form.changed());
         form.expand_on_copy = true;
         form.language = Some(code::PLAIN.into());
-        let mut resumed = Editor::new(form.updated());
+        let mut resumed = Editor::new(form.updated(), &data);
         data.apply_draft(resumed.updated()).unwrap();
         let item = &data.snippets[&id];
         assert!(matches!(CopyMode::for_snippet(id, item), CopyMode::Template(_)));
@@ -237,10 +248,41 @@ mod tests {
     }
 
     #[test]
+    fn project_parent_path_validates_edits_and_preserves_untouched_live_parent() {
+        use snepit::model::Project;
+        let mut data = Collection::default();
+        let mut project = |name: &str| data.add_project(Project { title: name.into(), ..Default::default() });
+        let item = project("Move me");
+        let dest = project("Work");
+        let archived = project("Old");
+        project("Duplicate");
+        project("Duplicate");
+        data.projects.get_mut(&archived).unwrap().archived = true;
+        let mut form = Editor::new(Draft::Project(Some(item), data.projects[&item].clone(), None), &data);
+        for (path, error) in [("Missing", "not found"), ("Old", "archived"), ("Duplicate", "Ambiguous")] {
+            form.parent_path.as_mut().unwrap().1.text = path.into();
+            assert!(data.apply_draft(form.updated()).unwrap_err().to_string().contains(error));
+            assert_eq!(data.projects[&item].parent, None);
+        }
+        form.parent_path.as_mut().unwrap().1.text = "Work".into();
+        data.apply_draft(form.updated()).unwrap();
+        let old_json = serde_json::json!({"Project": [item, data.projects[&item]]});
+        let legacy: Draft = serde_json::from_value(old_json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&legacy).unwrap(), old_json);
+        let mut resumed = Editor::resume(legacy, &data);
+        assert_eq!(resumed.parent_path.as_ref().unwrap().1.text, "Work");
+        assert_eq!(data.projects[&item].parent, Some(dest));
+        data.projects.get_mut(&item).unwrap().parent = None;
+        resumed.notes.text = "Only notes changed".into();
+        data.apply_draft(resumed.updated()).unwrap();
+        assert_eq!(data.projects[&item].parent, None);
+    }
+
+    #[test]
     fn capture_form_accepts_a_title_but_rejects_multiline_title_paste() {
         let ctx = egui::Context::default();
         let item = snepit::model::Snippet { title: snepit::capture::default_title(), ..Default::default() };
-        let mut form = Editor::new(Draft::Snippet(None, item));
+        let mut form = Editor::new(Draft::Snippet(None, item), &Collection::default());
         for events in [vec![], vec![egui::Event::Paste("Example".into())], vec![egui::Event::Paste("a\nb".into())]] {
             let input = egui::RawInput { events, ..Default::default() };
             let _ = ctx.run(input, |ctx| { form.show(ctx); });
@@ -250,7 +292,7 @@ mod tests {
         assert!(form.rejected);
 
         // A parked, not-yet-saved capture is not a fresh capture.
-        let mut resumed = Editor::resume(form.updated());
+        let mut resumed = Editor::resume(form.updated(), &Collection::default());
         for events in [vec![], vec![egui::Event::Text("!".into())]] {
             let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| { resumed.show(ctx); });
         }
@@ -259,9 +301,9 @@ mod tests {
 
     #[test]
     fn existing_forms_accept_typing_and_keep_save_and_back_shortcuts() {
-        for draft in [Draft::Snippet(Some(1), Default::default()), Draft::Project(Some(2), Default::default())] {
+        for draft in [Draft::Snippet(Some(1), Default::default()), Draft::Project(Some(2), Default::default(), None)] {
             let ctx = egui::Context::default();
-            let mut form = Editor::new(draft);
+            let mut form = Editor::new(draft, &Collection::default());
             let mut frame = |events, modifiers| {
                 let mut action = None;
                 let _ = ctx.run(egui::RawInput { events, modifiers, ..Default::default() }, |ctx| { action = form.show(ctx); });
@@ -276,7 +318,7 @@ mod tests {
             assert!(matches!(frame(vec![key(Key::Escape, none)], none), Some(Action::Park)));
             match form.updated() {
                 Draft::Snippet(_, s) => assert_eq!(s.title, "i"),
-                Draft::Project(_, p) => assert_eq!(p.title, "i"),
+                Draft::Project(_, p, _) => assert_eq!(p.title, "i"),
             }
         }
     }

@@ -730,7 +730,7 @@ fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()
     key(&mut app, Key::Escape);
     key(&mut app, Key::A);
     assert!(
-        matches!(app.editor.as_ref().unwrap().updated(), Draft::Project(None, p) if p.parent == Some(project))
+        matches!(app.editor.as_ref().unwrap().updated(), Draft::Project(None, p, _) if p.parent == Some(project))
     );
     app.finish(Action::Park)?;
     key(&mut app, Key::Enter);
@@ -855,6 +855,7 @@ fn destructive_prompts_center_over_the_workspace_and_own_keyboard_input() -> Res
                 title: "Parked edit".into(),
                 ..Default::default()
             },
+            None,
         ));
         Ok(())
     })?;
@@ -1015,7 +1016,7 @@ fn project_menus_target_the_clicked_row_without_changing_the_filter() -> Result<
         click(&ctx, &mut app, row, Secondary);
         click(&ctx, &mut app, action, Primary);
         assert_eq!(app.filter.project, Some(first));
-        let Draft::Project(id, project) = app.editor.as_ref().unwrap().updated() else {
+        let Draft::Project(id, project, _) = app.editor.as_ref().unwrap().updated() else {
             panic!("expected project editor")
         };
         assert_eq!((id, project.parent), (target, parent));

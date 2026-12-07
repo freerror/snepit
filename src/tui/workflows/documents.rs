@@ -10,7 +10,10 @@ use snepit::model::{Context, Draft, Id, Project, Snippet};
 impl App {
     fn editor(&mut self, document: Document, notes: bool, insert: bool) {
         self.modal = Some(Modal::Editor(Box::new(Editor::new(
-            document, notes, insert,
+            document,
+            notes,
+            insert,
+            self.data(),
         ))));
     }
 
@@ -19,7 +22,7 @@ impl App {
             self.data().draft.is_none(),
             "Resume the parked draft with U or discard it with X first"
         );
-        let creating = matches!(item, Draft::Project(None, _) | Draft::Snippet(None, _));
+        let creating = matches!(item, Draft::Project(None, _, _) | Draft::Snippet(None, _));
         self.editor(Document::Item(item), notes, creating);
         Ok(())
     }
@@ -54,7 +57,7 @@ impl App {
             parent,
             ..Project::default()
         };
-        self.edit_item(Draft::Project(None, project), false)
+        self.edit_item(Draft::Project(None, project, None), false)
     }
 
     pub fn edit(&mut self, notes: bool) -> Result<()> {
@@ -75,7 +78,7 @@ impl App {
 
     pub fn edit_project(&mut self, id: u64, notes: bool) -> Result<()> {
         self.edit_item(
-            Draft::Project(Some(id), self.data().projects[&id].clone()),
+            Draft::Project(Some(id), self.data().projects[&id].clone(), None),
             notes,
         )
     }

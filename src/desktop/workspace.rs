@@ -57,7 +57,7 @@ impl Workspace {
 
     fn edit(&mut self, doc: Draft) {
         if self.vault.collection().draft.is_some() { self.message = "Resume or discard the parked draft first.".into(); return; }
-        self.editor = Some(Editor::new(doc));
+        self.editor = Some(Editor::new(doc, self.vault.collection()));
         self.message.clear();
     }
 
@@ -66,7 +66,7 @@ impl Workspace {
         let data = self.vault.collection();
         if let Err(e) = data.check_active_destination(parent) { self.message = e.to_string(); return; }
         let doc = if project {
-            Draft::Project(None, Project { parent, ..Default::default() })
+            Draft::Project(None, Project { parent, ..Default::default() }, None)
         } else {
             let mut tags = self.filter.tags.clone();
             if let Some(c) = self.filter.context.and_then(|i| data.contexts.get(i)) { tags.extend(c.tags.iter().cloned()); }
@@ -87,8 +87,7 @@ impl Workspace {
                 let mut selected = None;
                 self.vault.update(|c| { selected = c.apply_draft(doc)?; Ok(()) })?;
                 if selected.is_some() { self.selected = selected; self.pane = Pane::Snippets; }
-                self.history.invalidate();
-                self.message = "Saved to encrypted history.".into();
+                self.project_changed("Saved to encrypted history.");
             }
             Action::Park if editor.changed() => {
                 let draft = editor.updated();
@@ -215,7 +214,7 @@ impl Workspace {
         if self.vault.collection().draft.is_some() {
             egui::TopBottomPanel::top("draft").show(ctx, |ui| { ui.horizontal(|ui| {
                 ui.label("Parked editor draft");
-                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(Editor::resume); }
+                if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(|d| Editor::resume(d, self.vault.collection())); }
                 if ui.button("Discard… [Shift+X]").clicked() { self.confirmation = Some(DestructiveAction::DiscardDraft); }
             }); });
         }

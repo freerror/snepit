@@ -250,6 +250,7 @@ impl Workspace {
                 self.edit(Draft::Project(
                     Some(id),
                     self.vault.collection().projects[&id].clone(),
+                    None,
                 ));
                 if matches!(action, Notes(_))
                     && let Some(editor) = &mut self.editor

@@ -330,6 +330,48 @@ fn switching_from_archived_project_clears_creation_scope() -> Result<()> {
 }
 
 #[test]
+fn project_parent_path_survives_parking_and_moves_the_whole_subtree() -> Result<()> {
+    use snepit::model::{Project, Snippet};
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join("vault.git");
+    let mut vault = Vault::init(&repo, fixture_key())?;
+    let (mut root, mut leaf, mut snippet) = (0, 0, 0);
+    vault.update(|c| {
+        root = c.add_project(Project { title: "Source".into(), ..Default::default() });
+        leaf = c.add_project(Project { title: "Leaf".into(), parent: Some(root), ..Default::default() });
+        snippet = c.add_snippet(Snippet { title: "Keep me".into(), project: Some(leaf), ..Default::default() });
+        let dest = c.add_project(Project { title: "Destination".into(), ..Default::default() });
+        c.add_project(Project { title: "Nested".into(), parent: Some(dest), ..Default::default() });
+        Ok(())
+    })?;
+    let mut app = App::new(vault);
+    app.edit_project(root, false)?;
+    press(&mut app, "diMoved");
+    key(&mut app, K::Tab);
+    app.paste("Source / Leaf");
+    app.key(KeyEvent::new(K::Char('s'), M::CONTROL));
+    assert!(app.notice.contains("cycle"));
+    assert_eq!(app.data().project_path(root), "Source");
+    app.key(KeyEvent::new(K::Char('a'), M::CONTROL));
+    app.paste("Destination/Nested");
+    key(&mut app, K::Esc);
+    key(&mut app, K::Esc);
+    assert_eq!(app.data().project_path(root), "Source");
+    drop(app);
+    let mut app = open(&repo)?;
+    app.resume_draft()?;
+    save(&mut app);
+    assert_eq!(app.data().project_path(leaf), "Destination / Nested / Moved / Leaf");
+    assert_eq!(app.data().snippets[&snippet].project, Some(leaf));
+    app.edit_project(root, false)?;
+    key(&mut app, K::Tab);
+    press(&mut app, "d");
+    save(&mut app);
+    assert_eq!(app.data().project_path(leaf), "Moved / Leaf");
+    Ok(())
+}
+
+#[test]
 fn project_archive_confirmation_returns_to_unsaved_editor() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
