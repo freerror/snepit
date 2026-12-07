@@ -77,30 +77,38 @@ impl Workspace {
         }
     }
 
-    pub(super) fn batch_toolbar(&mut self, ui: &mut egui::Ui, ids: &[Id]) {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(!ids.is_empty(), egui::Button::new("Mark all"))
-                .on_hover_text(
-                    "Ctrl+A marks all visible snippets. Use Ctrl+click or b to toggle one.",
-                )
-                .clicked()
-            {
-                self.marks.select_all(ids);
+    pub(crate) fn bulk_menu(&mut self, ui: &mut egui::Ui) {
+        let ids = self.browser.snippets(&self.vault, &self.filter);
+        self.sync_marks(&ids);
+        let selected = self.selected.filter(|id| ids.contains(id));
+        let count = self.marks.count();
+        ui.weak("Bulk actions · Snippets");
+        let mut action = |enabled, label: &str, shortcut| {
+            let clicked = ui
+                .add_enabled(enabled, egui::Button::new(label).shortcut_text(shortcut))
+                .clicked();
+            if clicked {
+                ui.close_menu();
             }
-            let count = self.marks.count();
-            if count != 0 {
-                if ui.button(format!("Move marked ({count})…")).clicked() {
-                    self.move_picker(self.marks.ids().collect());
-                }
-                if ui.button(format!("Delete marked ({count})…")).clicked() {
-                    self.request_batch_delete();
-                }
-                if ui.button("Clear marks").clicked() {
-                    self.marks.clear();
-                }
-            }
-        });
+            clicked
+        };
+        if action(selected.is_some(), "Toggle mark", "B")
+            && let Some(id) = selected
+        {
+            self.marks.toggle(id);
+        }
+        if action(!ids.is_empty(), "Mark all matches", "Ctrl+A") {
+            self.marks.select_all(&ids);
+        }
+        if action(count > 0, &format!("Move marked ({count})…"), "M") {
+            self.move_picker(self.marks.ids().collect());
+        }
+        if action(count > 0, &format!("Delete marked ({count})…"), "Shift+D") {
+            self.request_batch_delete();
+        }
+        if action(count > 0, "Clear marks", "Esc") {
+            self.marks.clear();
+        }
     }
 
     pub(super) fn batch_keys(&mut self, ctx: &egui::Context, ids: &[Id]) -> bool {

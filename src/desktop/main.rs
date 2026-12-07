@@ -167,7 +167,7 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
         if let Screen::Open(app) = &mut self.screen && self.menu.tray.typing_dialog(ctx, app) { return; }
-        let workspace = match &self.screen { Screen::Open(app) => Some(app.as_ref()), Screen::Locked(_) => None };
+        let workspace = match &mut self.screen { Screen::Open(app) => Some(app.as_mut()), Screen::Locked(_) => None };
         self.menu.show(ctx, workspace);
         if let Some(action) = self.menu.file_action.take() && let Screen::Open(app) = &mut self.screen {
             match action {

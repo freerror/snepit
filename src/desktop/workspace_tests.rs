@@ -27,7 +27,38 @@ fn click_nth(
     n: usize,
     button: PointerButton,
 ) -> FullOutput {
-    let pos = frame(ctx, app, vec![])
+    click_frames(label, n, button, |events| frame(ctx, app, events))
+}
+
+fn edit_command(ctx: &Context, app: &mut Workspace, command: &str) {
+    let mut menu = crate::menu::Menu::default();
+    for label in ["Edit", command] {
+        click_frames(label, 0, PointerButton::Primary, |events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960., 640.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    menu.show(ctx, Some(app));
+                    app.show(ctx);
+                },
+            )
+        });
+    }
+}
+
+fn click_frames(
+    label: &str,
+    n: usize,
+    button: PointerButton,
+    mut render: impl FnMut(Vec<Event>) -> FullOutput,
+) -> FullOutput {
+    let pos = render(vec![])
         .shapes
         .iter()
         .filter_map(|s| match &s.shape {
@@ -44,8 +75,8 @@ fn click_nth(
         pressed,
         modifiers: Modifiers::NONE,
     };
-    frame(ctx, app, vec![Event::PointerMoved(pos), event(true)]);
-    frame(ctx, app, vec![event(false)])
+    render(vec![Event::PointerMoved(pos), event(true)]);
+    render(vec![event(false)])
 }
 
 fn vault_fixture() -> Result<(tempfile::TempDir, Vault)> {
@@ -138,16 +169,20 @@ fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
     })?;
     let ctx = Context::default();
     let mut app = Workspace::new(vault);
-    click(&ctx, &mut app, "Mark all", Primary);
+    edit_command(&ctx, &mut app, "Toggle mark");
+    assert_eq!(app.marks.count(), 1);
+    edit_command(&ctx, &mut app, "Clear marks");
+    assert_eq!(app.marks.count(), 0);
+    edit_command(&ctx, &mut app, "Mark all matches");
     assert_eq!(app.marks.count(), 3);
     app.filter.title = "Batch".into();
-    click(&ctx, &mut app, "Delete marked (2)…", Primary);
+    edit_command(&ctx, &mut app, "Delete marked (2)…");
     click(&ctx, &mut app, "Cancel [Esc]", Primary);
     assert_eq!(
         (app.vault.collection().snippets.len(), app.marks.count()),
         (3, 2)
     );
-    click(&ctx, &mut app, "Delete marked (2)…", Primary);
+    edit_command(&ctx, &mut app, "Delete marked (2)…");
     click(&ctx, &mut app, "Delete marked [Y]", Primary);
     let titles: Vec<_> = app
         .vault
@@ -157,6 +192,50 @@ fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
         .map(|s| &s.title)
         .collect();
     assert_eq!(titles, ["Keep"]);
+    assert_eq!(app.marks.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn bulk_shortcuts_use_windows_modifiers_and_respect_text_focus() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    vault.update(|c| {
+        for title in ["A", "B"] {
+            c.add_snippet(Snippet {
+                title: title.into(),
+                ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    frame(&ctx, &mut app, vec![]);
+    let key = |app: &mut Workspace, key, modifiers| {
+        let _ = ctx.run(
+            RawInput {
+                modifiers,
+                events: vec![Event::Key {
+                    key,
+                    modifiers,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        );
+    };
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    key(&mut app, Key::B, Modifiers::NONE);
+    assert_eq!(app.marks.count(), 1);
+    key(&mut app, Key::A, ctrl);
+    assert_eq!(app.marks.count(), 2);
+    key(&mut app, Key::Escape, Modifiers::NONE);
+    assert_eq!(app.marks.count(), 0);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new("title search")));
+    key(&mut app, Key::A, ctrl);
     assert_eq!(app.marks.count(), 0);
     Ok(())
 }
@@ -297,8 +376,8 @@ fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
         repeat: false,
         modifiers: Modifiers::NONE,
     };
-    click(&ctx, &mut app, "Mark all", Primary);
-    click(&ctx, &mut app, "Move marked (2)…", Primary);
+    edit_command(&ctx, &mut app, "Mark all matches");
+    edit_command(&ctx, &mut app, "Move marked (2)…");
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![key(Key::Escape)]);
     assert!(app.snippet_move.is_none());
@@ -313,7 +392,7 @@ fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
     );
     assert!(app.snippet_move.is_some());
     frame(&ctx, &mut app, vec![key(Key::Escape)]);
-    click(&ctx, &mut app, "Move marked (2)…", Primary);
+    edit_command(&ctx, &mut app, "Move marked (2)…");
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![Event::Text("tls".into())]);
     frame(&ctx, &mut app, vec![key(Key::Enter)]);

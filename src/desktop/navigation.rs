@@ -41,7 +41,7 @@ pub enum Nav {
 }
 
 pub fn pressed(ctx: &egui::Context, modifiers: Modifiers, key: Key) -> bool {
-    ctx.input_mut(|i| i.modifiers == modifiers && i.consume_key(modifiers, key))
+    ctx.input_mut(|i| i.modifiers.matches_exact(modifiers) && i.consume_key(modifiers, key))
 }
 
 pub fn navigate(ctx: &egui::Context, cursor: usize, last: usize, pending_g: &mut bool) -> usize {

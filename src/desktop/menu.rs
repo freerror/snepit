@@ -43,15 +43,13 @@ impl Menu {
         Self { scheme, ..Self::default() }
     }
 
-    pub fn show(&mut self, ctx: &Context, workspace: Option<&Workspace>) {
-        let vault = workspace.map(Workspace::vault);
-        let ready = workspace.is_some_and(Workspace::can_start_action);
+    pub fn show(&mut self, ctx: &Context, mut workspace: Option<&mut Workspace>) {
         if let Some(id) = self.clipboard_focus.take() {
             ctx.memory_mut(|m| m.request_focus(id));
         }
         let bar_active = egui::TopBottomPanel::top("application menu")
             .show(ctx, |ui| {
-                egui::menu::bar(ui, |ui| self.bar(ui, vault.is_some(), ready)).inner
+                egui::menu::bar(ui, |ui| self.bar(ui, workspace.as_deref_mut())).inner
             })
             .inner;
         let help_active = self.help.is_some();
@@ -82,6 +80,7 @@ impl Menu {
                 self.help = None;
             }
         }
+        let vault = workspace.as_deref().map(Workspace::vault);
         let exporting = self.export.is_some();
         if let (Some(dialog), Some(vault)) = (&mut self.export, vault)
             && dialog.show(ctx, vault)
@@ -109,7 +108,9 @@ impl Menu {
         }
     }
 
-    fn bar(&mut self, ui: &mut Ui, unlocked: bool, ready: bool) -> bool {
+    fn bar(&mut self, ui: &mut Ui, workspace: Option<&mut Workspace>) -> bool {
+        let unlocked = workspace.is_some();
+        let ready = workspace.as_deref().is_some_and(Workspace::can_start_action);
         let was_open = egui::menu::BarState::load(ui.ctx(), ui.id()).is_some();
         if !was_open && ui.input(|i| i.pointer.any_pressed()) {
             // Capture before the click on Edit takes focus from the field.
@@ -141,7 +142,13 @@ impl Menu {
                 ui.close_menu();
             }
         });
-        ui.menu_button("Edit", |ui| self.clipboard(ui));
+        ui.menu_button("Edit", |ui| {
+            self.clipboard(ui);
+            if let Some(app) = workspace {
+                ui.separator();
+                ui.add_enabled_ui(ready, |ui| app.bulk_menu(ui));
+            }
+        });
         ui.menu_button("View", |ui| {
             super::theme::picker(ui, &mut self.scheme);
             #[cfg(windows)]
@@ -208,6 +215,7 @@ fn shortcuts(ui: &mut Ui) {
     ui.label("Shift+T — Type the resolved snippet in the previous window. Enter confirms; the global shortcut stops typing.");
     ui.label("Right-click a context to edit its name and required tags, or choose New context. Esc cancels context edits.");
     ui.label("w — Focus projects. Right-click a project for actions: n notes, v preview, m move, r archive / unarchive, Shift+D delete. Deletion includes subprojects and snippets. Right-click All projects → Recover deleted project (Shift+R) to restore them.");
+    ui.label("Edit → Bulk actions (Snippets pane): b toggles one mark, Ctrl+A marks all matches, m moves marked snippets, Shift+D deletes marked snippets after confirmation, and Esc clears marks.");
     ui.label("Snippets: Shift+D deletes the selected snippet, or the marked set. Shift+R or File → Recover deleted snippet lists deleted snippets from all projects. Enter selects one; Y confirms recovery.");
     ui.label("Shift+X — Discard a parked draft. For discard or project deletion: Y confirms, N or Esc cancels.");
     ui.strong("History");

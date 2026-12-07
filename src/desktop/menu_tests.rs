@@ -18,7 +18,7 @@ impl Screen {
             ..Default::default()
         };
         self.ctx.run(input, |ctx| {
-            self.menu.show(ctx, self.workspace.as_ref());
+            self.menu.show(ctx, self.workspace.as_mut());
             self.escaped |= ctx.input(|i| i.key_pressed(Key::Escape));
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.add(TextEdit::singleline(&mut self.text).id(Id::new("field")));

@@ -262,7 +262,7 @@ impl Workspace {
         let snippets = egui::CentralPanel::default().show(ctx, |ui| {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
-            self.batch_toolbar(ui, &ids);
+            if self.marks.count() > 0 { ui.weak(format!("{} marked · bulk actions in Edit", self.marks.count())); }
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             let reveal = if self.pane == Pane::Snippets && std::mem::take(&mut self.scroll_cursor) {
                 self.selected.and_then(|id| ids.iter().position(|&row| row == id))
