@@ -188,7 +188,7 @@ impl<T: Copy> Picker<T> {
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .id(field)
-                .hint_text("Find project"),
+                .hint_text("Search…"),
         );
         if std::mem::take(&mut self.focus_search) {
             search.request_focus();
@@ -203,7 +203,7 @@ impl<T: Copy> Picker<T> {
             .collect();
         let Some(last) = rows.len().checked_sub(1) else {
             ui.weak(if self.choices.is_empty() {
-                "No deleted projects to recover."
+                "Nothing to choose from."
             } else {
                 "No matches."
             });
@@ -261,7 +261,7 @@ impl Workspace {
             }
             Preview(id) => ProjectDialog::Preview(id),
             Delete(id) => {
-                self.confirmation = Some(DestructiveAction::DeleteProject(id));
+                self.confirmation = Some(VaultAction::DeleteProject(id));
                 return;
             }
             Archive(id) => ProjectDialog::archive(&self.vault, id),

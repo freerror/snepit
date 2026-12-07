@@ -2,24 +2,25 @@ use super::{Draft, Id, Key, Modifiers, Workspace, egui, pressed};
 use anyhow::{Result, ensure};
 
 #[derive(Clone)]
-pub(super) enum DestructiveAction {
+pub(super) enum VaultAction {
     DiscardDraft,
     DeleteProject(Id),
     DeleteMarked(super::Rc<[Id]>),
+    DeleteSnippet(Id),
+    RecoverSnippet(super::Rc<snepit::SnippetRecovery>),
 }
 
-impl DestructiveAction {
-    pub(super) fn show(self, ctx: &egui::Context, app: &mut Workspace) {
-        let data = app.vault.collection();
-        let (heading, subject, effect, button) = match self {
+impl VaultAction {
+    fn prompt(
+        &self,
+        data: &snepit::model::Collection,
+    ) -> Option<(&'static str, String, &'static str, &'static str)> {
+        Some(match self {
             Self::DiscardDraft => {
                 let subject = match &data.draft {
                     Some(Draft::Snippet(_, s)) => format!("Snippet: {}", s.title),
                     Some(Draft::Project(_, p, _)) => format!("Project: {}", p.title),
-                    None => {
-                        app.confirmation = None;
-                        return;
-                    }
+                    None => return None,
                 };
                 (
                     "Discard parked draft?",
@@ -28,7 +29,23 @@ impl DestructiveAction {
                     "Discard draft [Y]",
                 )
             }
-            Self::DeleteMarked(ref ids) => (
+            Self::DeleteSnippet(id) => (
+                "Delete snippet?",
+                format!("{} (#{id})", data.snippets.get(id)?.title),
+                "Remove this snippet from the live vault. You can recover it from encrypted history.",
+                "Delete snippet [Y]",
+            ),
+            Self::RecoverSnippet(plan) => (
+                "Recover deleted snippet?",
+                plan.title().to_owned(),
+                if plan.needs_unfiled() {
+                    "The original project is unavailable. Recover this snippet to Unfiled instead?"
+                } else {
+                    "Restore the snippet and its properties to their original location as a new revision."
+                },
+                "Recover snippet [Y]",
+            ),
+            Self::DeleteMarked(ids) => (
                 "Delete marked snippets?",
                 format!("{} marked for deletion", ids.len()),
                 "This removes the marked snippets from the live vault. Earlier encrypted revisions remain.",
@@ -36,10 +53,17 @@ impl DestructiveAction {
             ),
             Self::DeleteProject(id) => (
                 "Delete project?",
-                data.project_path(id),
+                data.project_path(*id),
                 "This removes the project, its subprojects, and their snippets from the live vault. You can recover them from All projects.",
                 "Delete project [Y]",
             ),
+        })
+    }
+
+    pub(super) fn show(self, ctx: &egui::Context, app: &mut Workspace) {
+        let Some((heading, subject, effect, button)) = self.prompt(app.vault.collection()) else {
+            app.confirmation = None;
+            return;
         };
         let card = egui::Frame::popup(&ctx.style())
             .inner_margin(20)
@@ -48,7 +72,11 @@ impl DestructiveAction {
             .frame(card)
             .show(ctx, |ui| {
                 ui.set_width((ctx.screen_rect().width() - 64.0).clamp(1.0, 390.0));
-                let accent = ui.visuals().error_fg_color;
+                let accent = if matches!(self, Self::RecoverSnippet(_)) {
+                    ui.visuals().hyperlink_color
+                } else {
+                    ui.visuals().error_fg_color
+                };
                 ui.label(
                     egui::RichText::new("VAULT  /  CONFIRM ACTION")
                         .small()
@@ -103,6 +131,27 @@ impl DestructiveAction {
                     Ok(())
                 })?;
                 app.message = "Draft discarded from the live vault.".into();
+            }
+            Self::DeleteSnippet(id) => {
+                app.vault.delete_snippets(&[id])?;
+                app.history.invalidate();
+                app.message = "Snippet deleted. Shift+R in Snippets to recover it.".into();
+            }
+            Self::RecoverSnippet(plan) => {
+                let id = app.vault.apply_snippet_recovery(&plan)?;
+                app.selected = Some(id);
+                app.pane = super::Pane::Snippets;
+                app.scroll_cursor = true;
+                app.history.invalidate();
+                app.message = if plan.needs_unfiled() {
+                    "Snippet recovered to Unfiled."
+                } else {
+                    "Snippet recovered from history."
+                }
+                .into();
+                if !app.browser.snippets(&app.vault, &app.filter).contains(&id) {
+                    app.message.push_str(" Hidden by the current filters.");
+                }
             }
             Self::DeleteMarked(ids) => {
                 app.vault.delete_snippets(&ids)?;

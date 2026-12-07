@@ -73,7 +73,7 @@ impl Workspace {
 
     fn request_batch_delete(&mut self) {
         if self.marks.count() > 0 {
-            self.confirmation = Some(DestructiveAction::DeleteMarked(self.marks.ids().collect()));
+            self.confirmation = Some(VaultAction::DeleteMarked(self.marks.ids().collect()));
         }
     }
 
@@ -117,7 +117,9 @@ impl Workspace {
                 self.marks.ids().collect()
             };
             self.move_picker(ids);
-        } else if pressed(ctx, Modifiers::SHIFT, Key::B) || pressed(ctx, Modifiers::SHIFT, Key::D) {
+        } else if pressed(ctx, Modifiers::SHIFT, Key::B)
+            || (self.marks.count() != 0 && pressed(ctx, Modifiers::SHIFT, Key::D))
+        {
             self.request_batch_delete();
         } else if self.marks.count() != 0 && pressed(ctx, Modifiers::NONE, Key::Escape) {
             self.marks.clear();

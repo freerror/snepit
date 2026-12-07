@@ -78,6 +78,17 @@ impl History {
             return Ok(());
         }
         self.invalidate();
+        self.load_index(vault, ctx)?;
+        if let Some(rows) = vault.cached_history(id)? {
+            self.entries = rows.into_iter().map(|r| (version_label(&r), r)).collect();
+            self.target = Some(id);
+        }
+        Ok(())
+    }
+
+    /// Drive the same background index for revision history and deleted-item recovery,
+    /// including when there is no live snippet for the properties pane to display.
+    pub(super) fn load_index(&mut self, vault: &Vault, ctx: &egui::Context) -> Result<()> {
         if let Some(worker) = &self.worker {
             match worker.result.try_recv() {
                 Ok(result) => {
@@ -91,10 +102,7 @@ impl History {
                 }
             }
         }
-        if let Some(rows) = vault.cached_history(id)? {
-            self.entries = rows.into_iter().map(|r| (version_label(&r), r)).collect();
-            self.target = Some(id);
-        } else if let Some(job) = vault.history_job() {
+        if let Some(job) = vault.history_job() {
             let (sender, result) = mpsc::channel();
             let cancel = Arc::new(AtomicBool::new(false));
             let stop = Arc::clone(&cancel);

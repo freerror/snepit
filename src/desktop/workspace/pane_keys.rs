@@ -64,7 +64,7 @@ impl Workspace {
             return;
         }
         if self.vault.collection().draft.is_some() && pressed(ctx, Modifiers::SHIFT, Key::X) {
-            self.confirmation = Some(DestructiveAction::DiscardDraft);
+            self.confirmation = Some(VaultAction::DiscardDraft);
             return;
         }
         if key(Key::H) || key(Key::ArrowLeft) {

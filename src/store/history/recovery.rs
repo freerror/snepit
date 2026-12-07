@@ -12,6 +12,10 @@ pub struct SnippetRecovery {
 }
 
 impl SnippetRecovery {
+    pub fn title(&self) -> &str {
+        &self.item.title
+    }
+
     pub fn needs_unfiled(&self) -> bool {
         self.needs_unfiled
     }

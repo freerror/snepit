@@ -96,6 +96,115 @@ fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
 }
 
 #[test]
+fn deleted_snippet_can_be_recovered_by_keyboard_even_with_an_empty_list() -> Result<()> {
+    let (temp, mut vault) = vault_fixture()?;
+    let mut id = 0;
+    let original = Snippet {
+        title: "Only snippet".into(),
+        body: "saved body".into(),
+        notes: "saved notes".into(),
+        ..Default::default()
+    };
+    vault.update(|c| {
+        id = c.add_snippet(original.clone());
+        Ok(())
+    })?;
+    let saved = vault.collection().snippets[&id].clone();
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    let key = |app: &mut Workspace, key, modifiers| {
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(960., 640.),
+                )),
+                modifiers,
+                events: vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        );
+    };
+    frame(&ctx, &mut app, vec![]);
+    key(&mut app, Key::D, Modifiers::SHIFT);
+    assert!(matches!(
+        app.confirmation,
+        Some(VaultAction::DeleteSnippet(_))
+    ));
+    frame(&ctx, &mut app, vec![]);
+    key(&mut app, Key::N, Modifiers::NONE);
+    assert_eq!(app.vault.collection().snippets[&id], saved);
+    assert!(app.confirmation.is_none());
+    click_nth(&ctx, &mut app, "Only snippet", 1, PointerButton::Secondary);
+    click(
+        &ctx,
+        &mut app,
+        "Delete snippet… [Shift+D]",
+        PointerButton::Primary,
+    );
+    click(&ctx, &mut app, "Delete snippet [Y]", PointerButton::Primary);
+    assert!(app.vault.collection().snippets.is_empty());
+    drop(app);
+    // A reopened vault has no live row to drive the properties pane's history worker.
+    let vault = Vault::open(
+        &temp.path().join("vault.git"),
+        String::from("project fixture passphrase").into(),
+    )?;
+    let mut app = Workspace::new(vault);
+    for confirm in [false, true] {
+        frame(&ctx, &mut app, vec![]);
+        key(&mut app, Key::R, Modifiers::SHIFT);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while matches!(app.recovery, Some(recovery::RecoveryPicker::Loading)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "history load timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert!(
+            matches!(app.recovery, Some(recovery::RecoveryPicker::Ready(_))),
+            "{}",
+            app.message
+        );
+        frame(&ctx, &mut app, vec![]);
+        key(&mut app, Key::Enter, Modifiers::NONE);
+        assert!(matches!(
+            app.confirmation,
+            Some(VaultAction::RecoverSnippet(_))
+        ));
+        assert!(app.vault.collection().snippets.is_empty());
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        key(
+            &mut app,
+            if confirm { Key::Y } else { Key::N },
+            Modifiers::NONE,
+        );
+        assert_eq!(app.vault.collection().snippets.contains_key(&id), confirm);
+    }
+    let recovered = &app.vault.collection().snippets[&id];
+    assert_eq!(
+        *recovered,
+        Snippet {
+            modified: recovered.modified,
+            ..saved
+        }
+    );
+    assert_eq!(app.selected, Some(id));
+    assert_eq!(app.vault.cached_deleted_snippets().unwrap().count(), 0);
+    Ok(())
+}
+
+#[test]
 fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;

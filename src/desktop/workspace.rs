@@ -7,7 +7,8 @@ mod confirmation;
 mod merge;
 mod pane_keys;
 mod projects;
-use confirmation::DestructiveAction;
+mod recovery;
+use confirmation::VaultAction;
 use projects::{ProjectAction, ProjectDialog};
 use anyhow::{Result, ensure};
 use eframe::egui::{self, Key, Modifiers};
@@ -28,6 +29,7 @@ pub struct Workspace {
     marks: SnippetMarks,
     mark_scope: Option<Rc<[Id]>>,
     snippet_move: Option<batch::SnippetMove>,
+    recovery: Option<recovery::RecoveryPicker>,
     pane: Pane,
     nav: Nav,
     pending_g: bool,
@@ -37,7 +39,7 @@ pub struct Workspace {
     editor: Option<Editor>,
     context_editor: Option<ContextEditor>,
     fill: Option<super::fill::Fill>,
-    confirmation: Option<DestructiveAction>,
+    confirmation: Option<VaultAction>,
     project_dialog: Option<ProjectDialog>,
     pending_archive: Option<(Id, bool)>,
     pub(super) message: String,
@@ -48,7 +50,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None,
+        Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
@@ -218,7 +220,7 @@ impl Workspace {
             egui::TopBottomPanel::top("draft").show(ctx, |ui| { ui.horizontal(|ui| {
                 ui.label("Parked editor draft");
                 if ui.button("Resume").clicked() { self.editor = self.vault.collection().draft.clone().map(|d| Editor::resume(d, self.vault.collection())); }
-                if ui.button("Discard… [Shift+X]").clicked() { self.confirmation = Some(DestructiveAction::DiscardDraft); }
+                if ui.button("Discard… [Shift+X]").clicked() { self.confirmation = Some(VaultAction::DiscardDraft); }
             }); });
         }
         let sidebar = egui::SidePanel::left("navigation").default_width(205.0).show(ctx, |ui| self.sidebar(ui));
@@ -254,6 +256,7 @@ impl Workspace {
         let snippets = egui::CentralPanel::default().show(ctx, |ui| {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
+            if ui.button("Recover deleted snippet… [Shift+R]").clicked() { self.open_recovery(); }
             self.batch_toolbar(ui, &ids);
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -273,6 +276,7 @@ impl Workspace {
         };
         let stroke = egui::Stroke::new(2.0_f32, ctx.style().visuals.hyperlink_color);
         ctx.layer_painter(active.layer_id).rect_stroke(active.interact_rect, 0, stroke, egui::StrokeKind::Inside);
+        if self.recovery.is_some() { self.show_recovery(ctx); return; }
         if self.snippet_move.is_some() { self.show_snippet_move(ctx); return; }
         if let Some(action) = self.confirmation.clone() { action.show(ctx, self); return; }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
@@ -310,11 +314,13 @@ impl Workspace {
             if command(ui, "Move snippet… [m]", Modifiers::NONE, Key::M) { self.move_picker(vec![id]); }
             if command(ui, "Edit [e]", Modifiers::NONE, Key::E) { self.edit_snippet(id); }
             if command(ui, archive, Modifiers::NONE, Key::R) { self.request_archive(id); }
+            if command(ui, "Delete snippet… [Shift+D]", Modifiers::SHIFT, Key::D) { self.confirmation = Some(VaultAction::DeleteSnippet(id)); }
         }).is_some()
     }
 
     fn snippet_keys(&mut self, ctx: &egui::Context, ids: &[Id]) {
         if self.batch_keys(ctx, ids) { return; }
+        if pressed(ctx, Modifiers::SHIFT, Key::R) { self.open_recovery(); return; }
         let key = |k| pressed(ctx, Modifiers::NONE, k);
         if key(Key::A) { self.create(false, self.filter.project); return; }
         if let Some(id) = self.selected {
@@ -326,6 +332,7 @@ impl Workspace {
             #[cfg(windows)]
             if ctx.input_mut(|i| i.modifiers == Modifiers::SHIFT && i.consume_key(Modifiers::SHIFT, Key::T)) { self.resolve(ctx, id, Output::Type); }
             if key(Key::R) { self.request_archive(id); }
+            if pressed(ctx, Modifiers::SHIFT, Key::D) { self.confirmation = Some(VaultAction::DeleteSnippet(id)); }
         }
     }
 
@@ -394,7 +401,7 @@ impl Workspace {
         if !item.notes.is_empty() { ui.label(&item.notes); }
     }
 
-    fn confirmation_open(&self) -> bool { self.confirmation.is_some() || self.pending_archive.is_some() }
+    fn confirmation_open(&self) -> bool { self.confirmation.is_some() || self.pending_archive.is_some() || self.recovery.is_some() }
 
     fn sync_project_scope(&mut self) {
         self.filter.retain_visible_project(self.vault.collection());
