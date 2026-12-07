@@ -63,7 +63,7 @@ impl ProjectAction {
 
 pub(super) enum ProjectDialog {
     Preview(Id),
-    Pick(Picker),
+    Pick(Picker<Choice>),
     Confirm(Change),
 }
 
@@ -131,20 +131,21 @@ impl Change {
 }
 
 #[derive(Clone, Copy)]
-enum Choice {
+pub(super) enum Choice {
     Move { source: Id, parent: Option<Id> },
     Recover(Id),
 }
 
-pub(super) struct Picker {
-    heading: &'static str,
-    choices: Vec<(Choice, String)>,
+pub(super) struct Picker<T> {
+    heading: String,
+    choices: Vec<(T, String)>,
+    focus_search: bool,
     search: String,
     cursor: usize,
     pending_g: bool,
 }
 
-impl Picker {
+impl Picker<Choice> {
     fn move_project(data: &Collection, source: Id, sort: Sort) -> Self {
         let choices = move_destinations(data, ItemTarget::Project(source), sort)
             .map(|(parent, name)| (Choice::Move { source, parent }, name))
@@ -159,10 +160,13 @@ impl Picker {
             .collect();
         Self::new("Recover a deleted project", choices)
     }
+}
 
-    fn new(heading: &'static str, choices: Vec<(Choice, String)>) -> Self {
+impl<T: Copy> Picker<T> {
+    pub(super) fn new(heading: impl Into<String>, choices: Vec<(T, String)>) -> Self {
         Self {
-            heading,
+            heading: heading.into(),
+            focus_search: false,
             choices,
             search: String::new(),
             cursor: 0,
@@ -170,9 +174,25 @@ impl Picker {
         }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) -> Option<Choice> {
-        ui.heading(self.heading);
-        let search = ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Find project"));
+    pub(super) fn focus_search(&mut self) {
+        self.focus_search = true;
+    }
+
+    pub(super) fn show(&mut self, ui: &mut egui::Ui) -> Option<T> {
+        ui.heading(&self.heading);
+        let field = ui.make_persistent_id("destination search");
+        let focused = ui.memory(|m| m.focused());
+        // Accept the highlighted result while typing; let Tab-focused buttons keep Enter.
+        let enter = (focused.is_none() || focused == Some(field))
+            && pressed(ui.ctx(), Modifiers::NONE, Key::Enter);
+        let search = ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .id(field)
+                .hint_text("Find project"),
+        );
+        if std::mem::take(&mut self.focus_search) {
+            search.request_focus();
+        }
         if search.changed() {
             self.cursor = 0;
         }
@@ -196,8 +216,12 @@ impl Picker {
             if pressed(ui.ctx(), Modifiers::NONE, Key::Slash) {
                 search.request_focus();
             }
+        } else if pressed(ui.ctx(), Modifiers::NONE, Key::ArrowDown) {
+            self.cursor = (self.cursor + 1).min(last);
+        } else if pressed(ui.ctx(), Modifiers::NONE, Key::ArrowUp) {
+            self.cursor = self.cursor.saturating_sub(1);
         }
-        if pressed(ui.ctx(), Modifiers::NONE, Key::Enter) {
+        if enter {
             return Some(rows[self.cursor].0);
         }
         egui::ScrollArea::vertical()

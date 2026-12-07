@@ -1,4 +1,4 @@
-use crate::model::{Collection, Id, Snippet};
+use crate::model::{Collection, Id, ItemTarget, Snippet};
 use anyhow::{Context, Result, ensure};
 use git2::{Commit, ErrorCode, Oid, Repository, RepositoryInitOptions, Signature};
 use serde::{Deserialize, Serialize};
@@ -149,6 +149,16 @@ impl Vault {
                 data.snippets
                     .remove(id)
                     .context("A selected snippet is missing")?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn move_snippets(&mut self, ids: &[Id], destination: Option<Id>) -> Result<()> {
+        ensure!(!ids.is_empty(), "No snippets selected");
+        self.update(|data| {
+            for &id in ids {
+                data.move_item(ItemTarget::Snippet(id), destination)?;
             }
             Ok(())
         })

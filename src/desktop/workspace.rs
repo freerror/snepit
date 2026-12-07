@@ -25,6 +25,7 @@ pub struct Workspace {
     selected: Option<Id>,
     marks: SnippetMarks,
     mark_scope: Option<Rc<[Id]>>,
+    snippet_move: Option<batch::SnippetMove>,
     pane: Pane,
     nav: Nav,
     pending_g: bool,
@@ -45,7 +46,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None,
+        Self { #[cfg(windows)] type_request: None, vault, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
@@ -224,7 +225,7 @@ impl Workspace {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal_wrapped(|ui| {
                 let title = ui.add(egui::TextEdit::singleline(&mut self.filter.title).id(egui::Id::new("title search")).hint_text("Find title").desired_width(145.0));
-                if self.focus_title && !self.confirmation_open() && !self.history.modal_open() {
+                if self.focus_title && self.snippet_move.is_none() && !self.confirmation_open() && !self.history.modal_open() {
                     self.pane = Pane::Snippets;
                     title.request_focus();
                     self.focus_title = false;
@@ -270,6 +271,7 @@ impl Workspace {
         };
         let stroke = egui::Stroke::new(2.0_f32, ctx.style().visuals.hyperlink_color);
         ctx.layer_painter(active.layer_id).rect_stroke(active.interact_rect, 0, stroke, egui::StrokeKind::Inside);
+        if self.snippet_move.is_some() { self.show_snippet_move(ctx); return; }
         if let Some(action) = self.confirmation.clone() { action.show(ctx, self); return; }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
@@ -303,6 +305,7 @@ impl Workspace {
             if self.vault.collection().snippets[&id].expand_on_copy && ui.button("Fill, copy & save").clicked() { ui.close_menu(); self.resolve(ui.ctx(), id, Output::ReviewAndCopy); }
             #[cfg(windows)]
             if command(ui, "Type in previous window [Shift+T]", Modifiers::SHIFT, Key::T) { self.resolve(ui.ctx(), id, Output::Type); }
+            if command(ui, "Move snippet… [m]", Modifiers::NONE, Key::M) { self.move_picker(vec![id]); }
             if command(ui, "Edit [e]", Modifiers::NONE, Key::E) { self.edit_snippet(id); }
             if command(ui, archive, Modifiers::NONE, Key::R) { self.request_archive(id); }
         }).is_some()

@@ -1,7 +1,7 @@
 use crate::tui::{
     edit::{Editor, Field},
     line,
-    modal::{Confirm, Modal, Picker, Preview, Target},
+    modal::{Confirm, Modal, Picker, PickerKind, Preview, Target},
     mouse::Pointer,
     safe,
 };
@@ -38,6 +38,13 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect, pointer: &mut 
             }
         }
         Modal::Picker(picker) => {
+            let area = if matches!(picker.kind, PickerKind::MoveSnippets(_)) {
+                let width = area.width.min(72);
+                let rect = centered(area, 16);
+                Rect::new(rect.x + (rect.width - width) / 2, rect.y, width, rect.height)
+            } else {
+                area
+            };
             let items = draw_picker(frame, picker, area);
             pointer.register(picker.query.rect);
             pointer.register(items);

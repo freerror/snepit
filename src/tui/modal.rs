@@ -38,13 +38,13 @@ impl PromptKind {
     }
 }
 
-#[derive(Clone, Copy)]
 pub enum PickerKind {
     Project,
     DeletedProjects,
     DeletedSnippets,
     Context,
-    Move(Target),
+    MoveProject(Id),
+    MoveSnippets(Vec<Id>),
     SetStatus(Id),
     FilterStatus,
 }
@@ -59,7 +59,7 @@ pub enum Value {
 }
 
 pub struct Picker {
-    pub title: &'static str,
+    pub title: String,
     pub kind: PickerKind,
     pub choices: Vec<(String, Value)>,
     pub visible: Vec<usize>,
@@ -70,9 +70,9 @@ pub struct Picker {
 }
 
 impl Picker {
-    pub fn new(title: &'static str, kind: PickerKind, choices: Vec<(String, Value)>) -> Self {
+    pub fn new(title: impl Into<String>, kind: PickerKind, choices: Vec<(String, Value)>) -> Self {
         let mut picker = Self {
-            title,
+            title: title.into(),
             kind,
             choices,
             visible: Vec::new(),
@@ -142,7 +142,7 @@ impl Picker {
                 if !key.modifiers.intersects(M::CONTROL | M::ALT) =>
             {
                 if let Some(value) = self.selected() {
-                    return app.pick(self.kind, value, key.code);
+                    return app.pick(&self.kind, value, key.code);
                 }
             }
             _ => {}

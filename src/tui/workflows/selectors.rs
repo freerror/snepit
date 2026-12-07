@@ -138,17 +138,32 @@ impl App {
         let choices = move_destinations(self.data(), target, self.filter.sort)
             .map(|(id, path)| (path, Value::Project(id)))
             .collect();
-        self.open_picker(
-            "Move to an active project",
-            PickerKind::Move(target),
-            choices,
-        );
+        match target {
+            Target::Project(id) => self.open_picker(
+                "Move to an active project",
+                PickerKind::MoveProject(id),
+                choices,
+            ),
+            Target::Snippet(id) => {
+                let ids: Vec<_> = if self.focus == Pane::Middle && self.marks.count() != 0 {
+                    self.marks.ids().collect()
+                } else {
+                    vec![id]
+                };
+                let title = if ids.len() == 1 {
+                    "Move snippet to project".into()
+                } else {
+                    format!("Move {} snippets to project", ids.len())
+                };
+                self.open_picker(title, PickerKind::MoveSnippets(ids), choices);
+            }
+        }
         Ok(())
     }
 
     fn open_picker(
         &mut self,
-        title: &'static str,
+        title: impl Into<String>,
         kind: PickerKind,
         choices: Vec<(String, Value)>,
     ) {
@@ -172,7 +187,7 @@ impl App {
         self.open_picker("Filter status", PickerKind::FilterStatus, choices);
     }
 
-    pub fn pick(&mut self, kind: PickerKind, value: Value, key: K) -> Result<bool> {
+    pub fn pick(&mut self, kind: &PickerKind, value: Value, key: K) -> Result<bool> {
         match key {
             K::Char('e' | 'v' | 'D') => return self.picker_detail(value, key),
             K::Enter => {}
@@ -209,13 +224,21 @@ impl App {
             }
             (PickerKind::SetStatus(id), Value::Status(Some(status))) => {
                 self.vault.update(|data| {
-                    data.snippets.get_mut(&id).unwrap().status = status;
+                    data.snippets.get_mut(id).unwrap().status = status;
                     Ok(())
                 })?;
                 self.after_save("Status saved");
             }
-            (PickerKind::Move(target), Value::Project(project)) => {
-                self.vault.update(|data| data.move_item(target, project))?;
+            (PickerKind::MoveSnippets(ids), Value::Project(project)) => {
+                self.vault.move_snippets(ids, project)?;
+                if self.focus == Pane::Middle {
+                    self.marks.clear();
+                }
+                self.after_save("Move saved");
+            }
+            (PickerKind::MoveProject(id), Value::Project(project)) => {
+                self.vault
+                    .update(|data| data.move_item(Target::Project(*id), project))?;
                 self.after_save("Move saved");
             }
             _ => bail!("Unexpected picker selection"),

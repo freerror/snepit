@@ -96,6 +96,70 @@ fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
 }
 
 #[test]
+fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
+    use PointerButton::{Primary, Secondary};
+    let (_temp, mut vault) = vault_fixture()?;
+    let mut dest = 0;
+    vault.update(|c| {
+        dest = c.add_project(Project {
+            title: "Tools".into(),
+            ..Default::default()
+        });
+        for title in ["One", "Two"] {
+            c.add_snippet(Snippet {
+                title: title.into(),
+                ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    click(&ctx, &mut app, "Mark all", Primary);
+    click(&ctx, &mut app, "Move marked (2)…", Primary);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![key(Key::Escape)]);
+    assert!(app.snippet_move.is_none());
+    assert_eq!(app.marks.count(), 2);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![key(Key::M)]);
+    frame(&ctx, &mut app, vec![]);
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::Text("no match".into()), key(Key::Enter)],
+    );
+    assert!(app.snippet_move.is_some());
+    frame(&ctx, &mut app, vec![key(Key::Escape)]);
+    click(&ctx, &mut app, "Move marked (2)…", Primary);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![Event::Text("tls".into())]);
+    frame(&ctx, &mut app, vec![key(Key::Enter)]);
+    assert_eq!(app.marks.count(), 0);
+    assert!(
+        app.vault
+            .collection()
+            .snippets
+            .values()
+            .all(|s| s.project == Some(dest))
+    );
+    click(&ctx, &mut app, "Two", Secondary);
+    click(&ctx, &mut app, "Move snippet… [m]", Primary);
+    click(&ctx, &mut app, "Unfiled (no project)", Primary);
+    for s in app.vault.collection().snippets.values() {
+        assert_eq!(s.project, (s.title == "One").then_some(dest));
+    }
+    Ok(())
+}
+
+#[test]
 fn row_copy_uses_the_clicked_snippet_and_leaves_selection_alone() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
     let literal = "line one\r\n{% include \"99\" %}\r\n";

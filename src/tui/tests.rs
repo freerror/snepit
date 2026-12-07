@@ -138,6 +138,33 @@ fn move_picker_files_a_snippet_then_returns_it_to_unfiled() -> Result<()> {
 }
 
 #[test]
+fn bulk_move_search_cancel_and_undo_as_one_revision() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    create_project(&mut app, "Tools");
+    let dest = *app.data().projects.keys().next().unwrap();
+    for title in ["One", "Two", "Three"] {
+        create_snippet(&mut app, title, "body");
+    }
+    app.key(KeyEvent::new(K::Char('a'), M::CONTROL));
+    let keep = app.selected_snippet()?;
+    press(&mut app, "bm"); // Keep the current row unmarked.
+    key(&mut app, K::Esc);
+    assert_eq!(app.marks.count(), 2);
+    press(&mut app, "M/tls");
+    key(&mut app, K::Enter);
+    key(&mut app, K::Enter);
+    assert_eq!(app.marks.count(), 0);
+    for (&id, s) in &app.data().snippets {
+        assert_eq!(s.project, (id != keep).then_some(dest));
+        assert_eq!(s.body, "body");
+    }
+    press(&mut app, "u");
+    assert!(app.data().snippets.values().all(|s| s.project.is_none()));
+    Ok(())
+}
+
+#[test]
 fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");

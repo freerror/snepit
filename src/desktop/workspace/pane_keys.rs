@@ -39,6 +39,7 @@ impl Workspace {
         if self.editor.is_some()
             || self.fill.is_some()
             || self.project_dialog.is_some()
+            || self.snippet_move.is_some()
             || self.confirmation_open()
             || self.history.modal_open()
             || ctx.is_context_menu_open()
