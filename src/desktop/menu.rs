@@ -146,7 +146,19 @@ impl Menu {
             self.clipboard(ui);
             if let Some(app) = workspace {
                 ui.separator();
-                ui.add_enabled_ui(ready, |ui| app.bulk_menu(ui));
+                ui.add_enabled_ui(ready, |ui| {
+                    for (label, shortcut, redo, enabled) in [
+                        ("Undo vault change", "U", false, app.vault().can_undo()),
+                        ("Redo vault change", "Ctrl+R", true, app.vault().can_redo()),
+                    ] {
+                        if ui.add_enabled(enabled, Button::new(label).shortcut_text(shortcut)).clicked() {
+                            app.apply_session_edit(redo);
+                            ui.close_menu();
+                        }
+                    }
+                    ui.separator();
+                    app.bulk_menu(ui);
+                });
             }
         });
         ui.menu_button("View", |ui| {
@@ -215,6 +227,7 @@ fn shortcuts(ui: &mut Ui) {
     ui.label("Shift+T — Type the resolved snippet in the previous window. Enter confirms; the global shortcut stops typing.");
     ui.label("Right-click a context to edit its name and required tags, or choose New context. Esc cancels context edits.");
     ui.label("w — Focus projects. Right-click a project for actions: n notes, v preview, m move, r archive / unarchive, Shift+D delete. Deletion includes subprojects and snippets. Right-click All projects → Recover deleted project (Shift+R) to restore them.");
+    ui.label("Edit → Undo vault change (u) / Redo vault change (Ctrl+R) — append a revision that reverses or reapplies a saved edit from this session.");
     ui.label("Edit → Bulk actions (Snippets pane): b toggles one mark, Ctrl+A marks all matches, m moves marked snippets, Shift+D deletes marked snippets after confirmation, and Esc clears marks.");
     ui.label("Snippets: Shift+D deletes the selected snippet, or the marked set. Shift+R or File → Recover deleted snippet lists deleted snippets from all projects. Enter selects one; Y confirms recovery.");
     ui.label("Shift+X — Discard a parked draft. For discard or project deletion: Y confirms, N or Esc cancels.");

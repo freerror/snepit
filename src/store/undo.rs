@@ -25,6 +25,14 @@ impl Vault {
         Ok(())
     }
 
+    pub fn can_undo(&self) -> bool {
+        self.collection().draft.is_none() && !self.session.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.collection().draft.is_none() && !self.session.redo.is_empty()
+    }
+
     /// Undo a collection edit in this session by appending a Git revision.
     pub fn undo(&mut self) -> Result<()> {
         self.apply_checkpoint(false)

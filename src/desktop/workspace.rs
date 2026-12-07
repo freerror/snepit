@@ -410,6 +410,15 @@ impl Workspace {
         if !item.notes.is_empty() { ui.label(&item.notes); }
     }
 
+    pub(super) fn apply_session_edit(&mut self, redo: bool) {
+        let result = if redo { self.vault.redo() } else { self.vault.undo() };
+        if let Err(e) = result { self.message = format!("{e:#}"); return; }
+        let count = self.vault.collection().contexts.len();
+        self.filter.context = self.filter.context.filter(|&i| i < count);
+        if matches!(self.nav, Nav::Context(Some(i)) if i >= count) { self.nav = Nav::Context(None); }
+        self.project_changed(if redo { "Change redone as a new revision." } else { "Change undone as a new revision." });
+    }
+
     pub fn can_start_action(&self) -> bool {
         self.merge.is_none() && self.editor.is_none() && self.context_editor.is_none()
             && self.fill.is_none() && self.project_dialog.is_none() && self.snippet_move.is_none()

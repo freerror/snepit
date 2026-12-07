@@ -58,6 +58,12 @@ impl Workspace {
             self.pending_g = false;
             return;
         }
+        let redo = pressed(ctx, Modifiers::CTRL, Key::R);
+        if redo || key(Key::U) {
+            self.apply_session_edit(redo);
+            ctx.request_repaint();
+            return;
+        }
         if self.vault.collection().draft.is_some() && pressed(ctx, Modifiers::SHIFT, Key::X) {
             self.confirmation = Some(VaultAction::DiscardDraft);
             return;

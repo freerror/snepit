@@ -197,6 +197,33 @@ fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
 }
 
 #[test]
+fn edit_menu_undo_and_redo_saved_vault_changes() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    assert!(!vault.can_undo());
+    vault.update(|c| {
+        c.add_snippet(Snippet {
+            title: "Original".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    edit_command(&ctx, &mut app, "Undo vault change");
+    assert!(app.vault.collection().snippets.is_empty());
+    assert!(app.selected.is_none());
+    assert!(!app.vault.can_undo());
+    assert!(app.vault.can_redo());
+    edit_command(&ctx, &mut app, "Redo vault change");
+    assert_eq!(
+        app.vault.collection().snippets[&app.selected.unwrap()].title,
+        "Original"
+    );
+    assert!(!app.vault.can_redo());
+    Ok(())
+}
+
+#[test]
 fn bulk_shortcuts_use_windows_modifiers_and_respect_text_focus() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
     vault.update(|c| {
