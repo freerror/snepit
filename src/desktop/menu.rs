@@ -1,7 +1,12 @@
 use eframe::egui::{self, Button, Context, Event, Id, TextEdit, Ui, ViewportCommand};
 
 use super::export::ExportDialog;
-use snepit::Vault;
+use super::workspace::Workspace;
+
+pub enum FileAction {
+    Merge,
+    RecoverSnippet,
+}
 
 #[derive(Default)]
 pub struct Menu {
@@ -12,7 +17,7 @@ pub struct Menu {
     clipboard_focus: Option<Id>,
     help: Option<Help>,
     export: Option<ExportDialog>,
-    pub merge_requested: bool,
+    pub file_action: Option<FileAction>,
 }
 
 #[derive(Clone, Copy)]
@@ -38,13 +43,15 @@ impl Menu {
         Self { scheme, ..Self::default() }
     }
 
-    pub fn show(&mut self, ctx: &Context, vault: Option<&Vault>) {
+    pub fn show(&mut self, ctx: &Context, workspace: Option<&Workspace>) {
+        let vault = workspace.map(Workspace::vault);
+        let ready = workspace.is_some_and(Workspace::can_start_action);
         if let Some(id) = self.clipboard_focus.take() {
             ctx.memory_mut(|m| m.request_focus(id));
         }
         let bar_active = egui::TopBottomPanel::top("application menu")
             .show(ctx, |ui| {
-                egui::menu::bar(ui, |ui| self.bar(ui, vault.is_some())).inner
+                egui::menu::bar(ui, |ui| self.bar(ui, vault.is_some(), ready)).inner
             })
             .inner;
         let help_active = self.help.is_some();
@@ -102,7 +109,7 @@ impl Menu {
         }
     }
 
-    fn bar(&mut self, ui: &mut Ui, unlocked: bool) -> bool {
+    fn bar(&mut self, ui: &mut Ui, unlocked: bool, ready: bool) -> bool {
         let was_open = egui::menu::BarState::load(ui.ctx(), ui.id()).is_some();
         if !was_open && ui.input(|i| i.pointer.any_pressed()) {
             // Capture before the click on Edit takes focus from the field.
@@ -120,8 +127,12 @@ impl Menu {
                 self.export = Some(ExportDialog::default());
                 ui.close_menu();
             }
-            if ui.add_enabled(unlocked, Button::new("Merge from vault…")).clicked() {
-                self.merge_requested = true;
+            if ui.add_enabled(ready, Button::new("Merge from vault…")).clicked() {
+                self.file_action = Some(FileAction::Merge);
+                ui.close_menu();
+            }
+            if ui.add_enabled(ready, Button::new("Recover deleted snippet…").shortcut_text("Shift+R")).clicked() {
+                self.file_action = Some(FileAction::RecoverSnippet);
                 ui.close_menu();
             }
             ui.separator();
@@ -197,7 +208,7 @@ fn shortcuts(ui: &mut Ui) {
     ui.label("Shift+T — Type the resolved snippet in the previous window. Enter confirms; the global shortcut stops typing.");
     ui.label("Right-click a context to edit its name and required tags, or choose New context. Esc cancels context edits.");
     ui.label("w — Focus projects. Right-click a project for actions: n notes, v preview, m move, r archive / unarchive, Shift+D delete. Deletion includes subprojects and snippets. Right-click All projects → Recover deleted project (Shift+R) to restore them.");
-    ui.label("Snippets: Shift+D deletes the selected snippet, or the marked set. Shift+R lists deleted snippets from all projects. Enter selects one; Y confirms recovery.");
+    ui.label("Snippets: Shift+D deletes the selected snippet, or the marked set. Shift+R or File → Recover deleted snippet lists deleted snippets from all projects. Enter selects one; Y confirms recovery.");
     ui.label("Shift+X — Discard a parked draft. For discard or project deletion: Y confirms, N or Esc cancels.");
     ui.strong("History");
     ui.label("↑/k, ↓/j — Select revision\ngg / Shift+G — First / last revision\n/ — Find revision\nEnter or v — Preview · x — Compare\nShift+R — Restore with confirmation\nh or Esc — Leave history");

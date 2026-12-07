@@ -5,6 +5,7 @@ use egui::{FullOutput, Key, Modifiers, Pos2, RawInput, Rect, Theme};
 struct Screen {
     ctx: Context,
     menu: Menu,
+    workspace: Option<Workspace>,
     text: String,
     escaped: bool,
 }
@@ -17,7 +18,7 @@ impl Screen {
             ..Default::default()
         };
         self.ctx.run(input, |ctx| {
-            self.menu.show(ctx, None);
+            self.menu.show(ctx, self.workspace.as_ref());
             self.escaped |= ctx.input(|i| i.key_pressed(Key::Escape));
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.add(TextEdit::singleline(&mut self.text).id(Id::new("field")));
@@ -57,6 +58,33 @@ impl Screen {
         }]);
         assert!(!self.escaped, "Esc reached the underlying screen");
     }
+}
+
+#[test]
+fn file_recovery_requires_an_unlocked_workspace_without_an_active_dialog() -> anyhow::Result<()> {
+    let mut screen = Screen::default();
+    screen.click("File");
+    screen.click("Recover deleted snippet…");
+    assert!(screen.menu.file_action.is_none());
+    screen.escape();
+
+    let temp = tempfile::tempdir()?;
+    let vault = snepit::Vault::init(
+        &temp.path().join("vault.git"),
+        String::from("menu test passphrase").into(),
+    )?;
+    screen.workspace = Some(Workspace::new(vault));
+    screen.click("File");
+    screen.click("Recover deleted snippet…");
+    assert!(matches!(
+        screen.menu.file_action.take(),
+        Some(FileAction::RecoverSnippet)
+    ));
+    screen.workspace.as_mut().unwrap().open_recovery();
+    screen.click("File");
+    screen.click("Recover deleted snippet…");
+    assert!(screen.menu.file_action.is_none());
+    Ok(())
 }
 
 #[test]

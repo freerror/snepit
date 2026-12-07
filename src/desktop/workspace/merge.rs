@@ -3,18 +3,6 @@ use eframe::egui;
 
 impl Workspace {
     pub fn start_merge(&mut self, frame: &eframe::Frame) {
-        if self.merge.is_some()
-            || self.editor.is_some()
-            || self.context_editor.is_some()
-            || self.fill.is_some()
-            || self.project_dialog.is_some()
-            || self.snippet_move.is_some()
-            || self.confirmation_open()
-            || self.history.modal_open()
-        {
-            self.message = "Finish the current editor or dialog before merging.".into();
-            return;
-        }
         let Some(path) = rfd::FileDialog::new()
             .set_parent(frame)
             .set_title("Merge from another copy of this vault")

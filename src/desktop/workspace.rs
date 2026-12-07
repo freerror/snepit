@@ -262,7 +262,6 @@ impl Workspace {
         let snippets = egui::CentralPanel::default().show(ctx, |ui| {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
-            if ui.button("Recover deleted snippet… [Shift+R]").clicked() { self.open_recovery(); }
             self.batch_toolbar(ui, &ids);
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             let reveal = if self.pane == Pane::Snippets && std::mem::take(&mut self.scroll_cursor) {
@@ -409,6 +408,12 @@ impl Workspace {
         ui.label(item.project.map(|p| c.project_path(p)).unwrap_or_else(|| "Unfiled".into()));
         ui.label(format!("{} · {}", item.status.label(), item.tags.iter().cloned().collect::<Vec<_>>().join(", ")));
         if !item.notes.is_empty() { ui.label(&item.notes); }
+    }
+
+    pub fn can_start_action(&self) -> bool {
+        self.merge.is_none() && self.editor.is_none() && self.context_editor.is_none()
+            && self.fill.is_none() && self.project_dialog.is_none() && self.snippet_move.is_none()
+            && !self.confirmation_open() && !self.history.modal_open()
     }
 
     fn confirmation_open(&self) -> bool { self.confirmation.is_some() || self.recovery.is_some() }

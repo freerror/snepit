@@ -6,7 +6,7 @@ pub(super) enum RecoveryPicker {
 }
 
 impl Workspace {
-    pub(super) fn open_recovery(&mut self) {
+    pub fn open_recovery(&mut self) {
         self.pane = Pane::Snippets;
         self.recovery = Some(RecoveryPicker::Loading);
     }

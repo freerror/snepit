@@ -167,9 +167,14 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
         if let Screen::Open(app) = &mut self.screen && self.menu.tray.typing_dialog(ctx, app) { return; }
-        let vault = match &self.screen { Screen::Open(app) => Some(app.vault()), Screen::Locked(_) => None };
-        self.menu.show(ctx, vault);
-        if std::mem::take(&mut self.menu.merge_requested) && let Screen::Open(app) = &mut self.screen { app.start_merge(frame); }
+        let workspace = match &self.screen { Screen::Open(app) => Some(app.as_ref()), Screen::Locked(_) => None };
+        self.menu.show(ctx, workspace);
+        if let Some(action) = self.menu.file_action.take() && let Screen::Open(app) = &mut self.screen {
+            match action {
+                menu::FileAction::Merge => app.start_merge(frame),
+                menu::FileAction::RecoverSnippet => app.open_recovery(),
+            }
+        }
         #[cfg(windows)]
         if let Screen::Open(app) = &mut self.screen && self.menu.take_search_request() {
             app.request_title_search();

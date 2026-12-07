@@ -36,12 +36,7 @@ impl Workspace {
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context, ids: &[Id], projects: &[(Id, String)]) {
-        if self.editor.is_some()
-            || self.fill.is_some()
-            || self.project_dialog.is_some()
-            || self.snippet_move.is_some()
-            || self.confirmation_open()
-            || self.history.modal_open()
+        if !self.can_start_action()
             || ctx.is_context_menu_open()
             || ctx.memory(|m| m.any_popup_open())
         {
