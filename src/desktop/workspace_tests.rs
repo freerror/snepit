@@ -605,7 +605,7 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     assert!(!app.vault.collection().snippets[&target].archived);
     click(&ctx, &mut app, "Second", Secondary);
     click(&ctx, &mut app, "Archive [r]", Primary);
-    click(&ctx, &mut app, "Confirm archive [y]", Primary);
+    click(&ctx, &mut app, "Archive snippet [Y]", Primary);
     assert!(app.vault.collection().snippets[&target].archived);
     app.filter.archived = true;
     let rev = app.vault.history(target)?.pop().unwrap();
@@ -613,7 +613,7 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     click(&ctx, &mut app, &label, Secondary);
     click(&ctx, &mut app, "Restore [Shift+R]", Primary);
     assert_eq!(app.vault.collection().snippets[&target].body, "current");
-    click(&ctx, &mut app, "Restore (y)", Primary);
+    click(&ctx, &mut app, "Restore content [Y]", Primary);
     assert_eq!(app.vault.collection().snippets[&target].body, "earlier");
     Ok(())
 }
@@ -669,7 +669,7 @@ fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<(
         key(&mut app, Key::R);
         key(&mut app, Key::R);
         key(&mut app, Key::Escape);
-        assert!(app.pending_archive.is_none());
+        assert!(app.confirmation.is_none());
         assert_eq!(app.vault.history(id)?.len(), before);
         key(&mut app, Key::R);
         key(&mut app, Key::Y);
@@ -835,7 +835,9 @@ fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()
     assert_eq!(app.filter.project, None);
     key(&mut app, Key::Y);
     key(&mut app, Key::R);
-    assert!(app.project_dialog.is_some() && app.pending_archive.is_none());
+    assert!(
+        matches!(app.confirmation, Some(VaultAction::Project(projects::Change::Archive(id, true))) if id == project)
+    );
     key(&mut app, Key::Escape);
     key(&mut app, Key::A);
     assert!(
@@ -935,7 +937,7 @@ fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -
             &ctx,
             &mut app,
             if confirm {
-                "Confirm [y]"
+                "Recover project [Y]"
             } else {
                 "Cancel [Esc]"
             },
@@ -991,7 +993,7 @@ fn destructive_prompts_center_over_the_workspace_and_own_keyboard_input() -> Res
     let check_card = |app: &mut Workspace, heading, subject| {
         frame(&ctx, app, vec![]);
         let out = frame(&ctx, app, vec![]);
-        let card = egui::AreaState::load(&ctx, "destructive confirmation".into())
+        let card = egui::AreaState::load(&ctx, "vault confirmation".into())
             .unwrap()
             .rect();
         assert!(bounds.contains_rect(card) && card.center().distance(bounds.center()) < 1.0);
@@ -1077,7 +1079,21 @@ fn project_move_and_archive_keep_children_and_unsaved_editor_notes() -> Result<(
     frame(&ctx, &mut app, vec![]);
     frame(&ctx, &mut app, vec![Event::Text("unsaved".into())]);
     click(&ctx, &mut app, "Archive / unarchive project…", Primary);
-    click(&ctx, &mut app, "Confirm [y]", Primary);
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(app.confirmation.is_none() && app.editor.is_some());
+    assert!(!app.vault.collection().projects[&target].archived);
+    click(&ctx, &mut app, "Archive / unarchive project…", Primary);
+    click(&ctx, &mut app, "Archive project [Y]", Primary);
     assert!(
         app.vault.collection().projects[&target].archived
             && !app.vault.collection().projects[&child].archived
@@ -1093,7 +1109,7 @@ fn project_move_and_archive_keep_children_and_unsaved_editor_notes() -> Result<(
     click(&ctx, &mut app, "Archived", Primary);
     click(&ctx, &mut app, "Parent / Move me", Secondary);
     click(&ctx, &mut app, "Unarchive project… [r]", Primary);
-    click(&ctx, &mut app, "Confirm [y]", Primary);
+    click(&ctx, &mut app, "Unarchive project [Y]", Primary);
     assert!(!app.vault.collection().projects[&target].archived);
     Ok(())
 }

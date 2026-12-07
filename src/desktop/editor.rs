@@ -190,7 +190,15 @@ impl Editor {
                 true
             });
         });
+        self.panel(ctx, true).or(action)
+    }
+
+    pub fn show_inactive(&mut self, ctx: &egui::Context) { self.panel(ctx, false); }
+
+    fn panel(&mut self, ctx: &egui::Context, enabled: bool) -> Option<Action> {
+        let mut action = None;
         egui::CentralPanel::default().show(ctx, |ui| {
+            if !enabled { ui.disable(); }
             ui.heading(if matches!(self.original, Draft::Snippet(..)) { "Snippet editor" } else { "Project editor" });
             ui.horizontal(|ui| {
                 if ui.button("Save (Ctrl+S)").clicked() { action = Some(Action::Save); }

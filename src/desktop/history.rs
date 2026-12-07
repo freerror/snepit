@@ -1,5 +1,6 @@
 use super::{
     code,
+    confirm::{self, Accent, Decision, Prompt},
     menu::command,
     navigation::{navigate, pressed},
     rows,
@@ -224,26 +225,39 @@ impl History {
         let Some(dialog) = &mut self.dialog else {
             return Ok(false);
         };
-        let modal = egui::Modal::new("revision dialog".into());
-        let response = match dialog {
-            Dialog::Content(viewer) => modal
-                .frame(egui::Frame::popup(&ctx.style()).inner_margin(0).stroke(egui::Stroke::NONE))
-                .show(ctx, |ui| (viewer.show(ui, vault), false)),
-            Dialog::Restore(rev) => modal.show(ctx, |ui| {
-                    ui.heading("Restore snippet content?");
-                    ui.label(format!("Restore the body from {} as a new revision? Other properties and later revisions are kept.", version_label(rev)));
-                    let yes = ui.button("Restore (y)").clicked() || pressed(ctx, Modifiers::NONE, Key::Y);
-                    (ui.button("Cancel (n/Esc)").clicked() || pressed(ctx, Modifiers::NONE, Key::N), yes)
-            }),
-        };
-        let (close, yes) = response.inner;
-        if yes && let Some(Dialog::Restore(rev)) = self.dialog.take() {
-            vault.restore_body(&rev)?;
-            self.invalidate();
-            return Ok(true);
-        }
-        if close || response.should_close() {
-            self.dialog = None;
+        match dialog {
+            Dialog::Content(viewer) => {
+                let response = egui::Modal::new("revision dialog".into())
+                    .frame(
+                        egui::Frame::popup(&ctx.style())
+                            .inner_margin(0)
+                            .stroke(egui::Stroke::NONE),
+                    )
+                    .show(ctx, |ui| viewer.show(ui, vault));
+                if response.inner || response.should_close() {
+                    self.dialog = None;
+                }
+            }
+            Dialog::Restore(rev) => match confirm::show(
+                ctx,
+                Accent::Normal,
+                Prompt::new(
+                    "Restore snippet content?",
+                    version_label(rev),
+                    "Restore this revision’s body as a new revision. Other properties and later revisions are kept.",
+                    "Restore content [Y]",
+                ),
+            ) {
+                Decision::Pending => {}
+                Decision::Cancel => self.dialog = None,
+                Decision::Confirm => {
+                    let result = vault.restore_body(rev);
+                    self.dialog = None;
+                    result?;
+                    self.invalidate();
+                    return Ok(true);
+                }
+            },
         }
         Ok(false)
     }

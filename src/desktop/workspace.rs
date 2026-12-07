@@ -10,7 +10,7 @@ mod projects;
 mod recovery;
 use confirmation::VaultAction;
 use projects::{ProjectAction, ProjectDialog};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use eframe::egui::{self, Key, Modifiers};
 use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, parse_tags}, query::{Browser, Filter, Sort}};
 
@@ -41,7 +41,6 @@ pub struct Workspace {
     fill: Option<super::fill::Fill>,
     confirmation: Option<VaultAction>,
     project_dialog: Option<ProjectDialog>,
-    pending_archive: Option<(Id, bool)>,
     pub(super) message: String,
     #[cfg(windows)]
     pub(super) type_request: Option<String>,
@@ -51,7 +50,7 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
         Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
-            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
+            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, message: String::new(), history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -83,7 +82,7 @@ impl Workspace {
         let Some(editor) = &self.editor else { return Ok(()) };
         match action {
             Action::ProjectArchive(id) => {
-                self.project_dialog = Some(ProjectDialog::archive(&self.vault, id));
+                self.project_action(ProjectAction::Archive(id));
                 return Ok(());
             }
             Action::Save => {
@@ -196,10 +195,6 @@ impl Workspace {
         if self.show_merge(ctx) { return; }
         if self.project_dialog.is_some() {
             self.show_project_dialog(ctx);
-            if self.editor.is_some() && ctx.input(|i| i.viewport().close_requested()) && let Err(e) = self.finish(Action::Park) {
-                self.message = format!("{e:#}");
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
             return;
         }
         if let Some(form) = &mut self.context_editor {
@@ -208,12 +203,13 @@ impl Workspace {
         }
         if self.show_fill(ctx) { return; }
         if let Some(editor) = &mut self.editor {
-            let action = editor.show(ctx);
+            let action = if self.confirmation.is_some() { editor.show_inactive(ctx); None } else { editor.show(ctx) };
             let closing = ctx.input(|i| i.viewport().close_requested());
             if let Some(action) = action.or_else(|| closing.then_some(Action::Park)) && let Err(e) = self.finish(action) {
                 self.message = format!("{e:#}");
                 if closing { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); }
             }
+            if let Some(action) = self.confirmation.clone() { action.show(ctx, self); }
             return;
         }
         if self.vault.collection().draft.is_some() {
@@ -279,7 +275,6 @@ impl Workspace {
         if self.recovery.is_some() { self.show_recovery(ctx); return; }
         if self.snippet_move.is_some() { self.show_snippet_move(ctx); return; }
         if let Some(action) = self.confirmation.clone() { action.show(ctx, self); return; }
-        if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
             Err(e) => self.message = format!("{e:#}"),
@@ -401,42 +396,14 @@ impl Workspace {
         if !item.notes.is_empty() { ui.label(&item.notes); }
     }
 
-    fn confirmation_open(&self) -> bool { self.confirmation.is_some() || self.pending_archive.is_some() || self.recovery.is_some() }
+    fn confirmation_open(&self) -> bool { self.confirmation.is_some() || self.recovery.is_some() }
 
     fn sync_project_scope(&mut self) {
         self.filter.retain_visible_project(self.vault.collection());
     }
 
     fn request_archive(&mut self, id: Id) {
-        self.pending_archive = Some((id, !self.vault.collection().snippets[&id].archived));
+        self.confirmation = Some(VaultAction::ArchiveSnippet(id, !self.vault.collection().snippets[&id].archived));
         self.pane = Pane::Snippets;
-    }
-
-    fn archive_dialog(&mut self, ctx: &egui::Context) {
-        let Some((id, archive)) = self.pending_archive else { return };
-        let action = if archive { "archive" } else { "unarchive" };
-        let response = egui::Modal::new("confirm snippet archive".into()).show(ctx, |ui| {
-            ui.heading(if archive { "Archive snippet?" } else { "Unarchive snippet?" });
-            ui.label(&self.vault.collection().snippets[&id].title);
-            ui.weak("The snippet stays in its project.");
-            ui.horizontal(|ui| {
-                let yes = ui.button(format!("Confirm {action} [y]")).clicked() || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Y));
-                let no = ui.button("Cancel [Esc]").clicked() || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::N));
-                (yes, no)
-            }).inner
-        });
-        let (yes, no) = response.inner;
-        if no || response.should_close() { self.pending_archive = None; return; }
-        if !yes { return; }
-        self.pending_archive = None;
-        match self.vault.update(|c| {
-            ensure!(!matches!(c.draft, Some(Draft::Snippet(Some(target), _)) if target == id), "Resume the affected draft first");
-            let item = c.snippets.get_mut(&id).unwrap();
-            item.archived = archive;
-            Ok(())
-        }) {
-            Ok(()) => { self.sync_project_scope(); self.history.invalidate(); },
-            Err(e) => self.message = format!("{e:#}"),
-        }
     }
 }

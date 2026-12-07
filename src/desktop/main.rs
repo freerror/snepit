@@ -5,6 +5,7 @@ mod editor;
 mod export;
 mod feedback;
 mod fill;
+mod confirm;
 mod history;
 mod menu;
 mod rows;

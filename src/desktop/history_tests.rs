@@ -25,7 +25,13 @@ impl Screen {
     }
 
     fn frame(&mut self, key: Option<(Modifiers, Key)>) -> egui::FullOutput {
-        let mut input = egui::RawInput::default();
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(960., 640.),
+            )),
+            ..Default::default()
+        };
         if let Some((modifiers, key)) = key {
             input.modifiers = modifiers;
             input.events.push(egui::Event::Key {
@@ -170,10 +176,24 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     );
     screen.frame(None);
     screen.frame(Some((Modifiers::NONE, Key::Escape)));
-    screen.frame(Some((Modifiers::SHIFT, Key::R)));
-    assert!(matches!(screen.history.dialog, Some(Dialog::Restore(_))));
-    screen.frame(Some((Modifiers::NONE, Key::N)));
-    assert_eq!(screen.vault.history(id)?.len(), 2);
+    for cancel in [Key::N, Key::Escape, Key::Enter] {
+        screen.frame(Some((Modifiers::SHIFT, Key::R)));
+        assert!(matches!(screen.history.dialog, Some(Dialog::Restore(_))));
+        screen.frame(None); // Measure wrapped text before checking the anchored position.
+        screen.frame(None);
+        let card = screen
+            .ctx
+            .memory(|m| m.area_rect("vault confirmation"))
+            .unwrap();
+        assert!(
+            card.center().distance(egui::pos2(480., 320.)) < 1.0,
+            "{card:?}"
+        );
+        screen.frame(Some((Modifiers::NONE, cancel)));
+        assert!(!screen.history.modal_open(), "{cancel:?}");
+        assert_eq!(screen.vault.history(id)?.len(), 2);
+        screen.frame(None);
+    }
     screen.frame(Some((Modifiers::SHIFT, Key::R)));
     screen.frame(Some((Modifiers::NONE, Key::Y)));
     screen.frame(None);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::confirm::Prompt;
 use anyhow::Context as _;
 use snepit::{
     model::{Collection, ItemTarget},
@@ -64,28 +65,19 @@ impl ProjectAction {
 pub(super) enum ProjectDialog {
     Preview(Id),
     Pick(Picker<Choice>),
-    Confirm(Change),
 }
 
-impl ProjectDialog {
-    pub(super) fn archive(vault: &Vault, id: Id) -> Self {
-        Self::Confirm(Change::Archive(
-            id,
-            !vault.collection().projects[&id].archived,
-        ))
-    }
-}
-
+#[derive(Clone, Copy)]
 pub(super) enum Change {
     Recover(Id),
     Archive(Id, bool),
 }
 
 impl Change {
-    fn prompt(&self, vault: &Vault) -> (&'static str, String, &'static str) {
+    pub(super) fn prompt(&self, vault: &Vault) -> Prompt {
         let data = vault.collection();
         match *self {
-            Self::Recover(id) => (
+            Self::Recover(id) => Prompt::new(
                 "Recover project?",
                 vault
                     .deleted_projects()
@@ -93,8 +85,9 @@ impl Change {
                     .map(|(_, path)| path.to_owned())
                     .unwrap_or_default(),
                 "Restore this project and its contents from encrypted history to their original location.",
+                "Recover project [Y]",
             ),
-            Self::Archive(id, archived) => (
+            Self::Archive(id, archived) => Prompt::new(
                 if archived {
                     "Archive project?"
                 } else {
@@ -102,11 +95,16 @@ impl Change {
                 },
                 data.project_path(id),
                 "Only this project's archive flag changes. Its path and contents stay the same.",
+                if archived {
+                    "Archive project [Y]"
+                } else {
+                    "Unarchive project [Y]"
+                },
             ),
         }
     }
 
-    fn apply(self, vault: &mut Vault) -> Result<&'static str> {
+    pub(super) fn apply(self, vault: &mut Vault) -> Result<&'static str> {
         match self {
             Self::Recover(id) => {
                 vault.recover_project(id)?;
@@ -264,7 +262,11 @@ impl Workspace {
                 self.confirmation = Some(VaultAction::DeleteProject(id));
                 return;
             }
-            Archive(id) => ProjectDialog::archive(&self.vault, id),
+            Archive(id) => {
+                let archived = self.vault.collection().projects[&id].archived;
+                self.confirmation = Some(VaultAction::Project(Change::Archive(id, !archived)));
+                return;
+            }
             Move(id) => ProjectDialog::Pick(Picker::move_project(
                 self.vault.collection(),
                 id,
@@ -318,30 +320,13 @@ impl Workspace {
                             Ok(None)
                         }
                         Some(Choice::Recover(id)) => {
-                            Ok(Some(ProjectDialog::Confirm(Change::Recover(id))))
+                            self.confirmation = Some(VaultAction::Project(Change::Recover(id)));
+                            ui.ctx().request_repaint();
+                            Ok(None)
                         }
                         None => Ok((!ui.button("Cancel [Esc]").clicked())
                             .then_some(ProjectDialog::Pick(picker))),
                     },
-                    ProjectDialog::Confirm(change) => {
-                        let (title, path, effect) = change.prompt(&self.vault);
-                        ui.heading(title);
-                        ui.strong(path);
-                        ui.label(effect);
-                        if ui.button("Cancel [Esc]").clicked()
-                            || pressed(ctx, Modifiers::NONE, Key::N)
-                        {
-                            return Ok(None);
-                        }
-                        if ui.button("Confirm [y]").clicked()
-                            || pressed(ctx, Modifiers::NONE, Key::Y)
-                        {
-                            let message = change.apply(&mut self.vault)?;
-                            self.project_changed(message);
-                            return Ok(None);
-                        }
-                        Ok(Some(ProjectDialog::Confirm(change)))
-                    }
                 }
             })
             .inner;

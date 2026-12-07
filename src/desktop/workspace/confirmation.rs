@@ -1,9 +1,12 @@
-use super::{Draft, Id, Key, Modifiers, Workspace, egui, pressed};
+use super::{Draft, Id, Vault, Workspace, egui, projects::Change};
+use crate::confirm::{self, Accent, Decision, Prompt};
 use anyhow::{Result, ensure};
 
 #[derive(Clone)]
 pub(super) enum VaultAction {
     DiscardDraft,
+    Project(Change),
+    ArchiveSnippet(Id, bool),
     DeleteProject(Id),
     DeleteMarked(super::Rc<[Id]>),
     DeleteSnippet(Id),
@@ -11,31 +14,44 @@ pub(super) enum VaultAction {
 }
 
 impl VaultAction {
-    fn prompt(
-        &self,
-        data: &snepit::model::Collection,
-    ) -> Option<(&'static str, String, &'static str, &'static str)> {
+    fn prompt(&self, vault: &Vault) -> Option<Prompt> {
+        let data = vault.collection();
         Some(match self {
+            Self::Project(change) => change.prompt(vault),
+            Self::ArchiveSnippet(id, archive) => Prompt::new(
+                if *archive {
+                    "Archive snippet?"
+                } else {
+                    "Unarchive snippet?"
+                },
+                data.snippets.get(id)?.title.clone(),
+                "Only the archive flag changes. The snippet stays in its project.",
+                if *archive {
+                    "Archive snippet [Y]"
+                } else {
+                    "Unarchive snippet [Y]"
+                },
+            ),
             Self::DiscardDraft => {
                 let subject = match &data.draft {
                     Some(Draft::Snippet(_, s)) => format!("Snippet: {}", s.title),
                     Some(Draft::Project(_, p, _)) => format!("Project: {}", p.title),
                     None => return None,
                 };
-                (
+                Prompt::new(
                     "Discard parked draft?",
                     subject,
                     "This removes the parked changes. It does not delete the saved item or its earlier revisions.",
                     "Discard draft [Y]",
                 )
             }
-            Self::DeleteSnippet(id) => (
+            Self::DeleteSnippet(id) => Prompt::new(
                 "Delete snippet?",
                 format!("{} (#{id})", data.snippets.get(id)?.title),
                 "Remove this snippet from the live vault. You can recover it from encrypted history.",
                 "Delete snippet [Y]",
             ),
-            Self::RecoverSnippet(plan) => (
+            Self::RecoverSnippet(plan) => Prompt::new(
                 "Recover deleted snippet?",
                 plan.title().to_owned(),
                 if plan.needs_unfiled() {
@@ -45,13 +61,13 @@ impl VaultAction {
                 },
                 "Recover snippet [Y]",
             ),
-            Self::DeleteMarked(ids) => (
+            Self::DeleteMarked(ids) => Prompt::new(
                 "Delete marked snippets?",
                 format!("{} marked for deletion", ids.len()),
                 "This removes the marked snippets from the live vault. Earlier encrypted revisions remain.",
                 "Delete marked [Y]",
             ),
-            Self::DeleteProject(id) => (
+            Self::DeleteProject(id) => Prompt::new(
                 "Delete project?",
                 data.project_path(*id),
                 "This removes the project, its subprojects, and their snippets from the live vault. You can recover them from All projects.",
@@ -61,70 +77,50 @@ impl VaultAction {
     }
 
     pub(super) fn show(self, ctx: &egui::Context, app: &mut Workspace) {
-        let Some((heading, subject, effect, button)) = self.prompt(app.vault.collection()) else {
+        let Some(prompt) = self.prompt(&app.vault) else {
             app.confirmation = None;
             return;
         };
-        let card = egui::Frame::popup(&ctx.style())
-            .inner_margin(20)
-            .corner_radius(10);
-        let response = egui::Modal::new("destructive confirmation".into())
-            .frame(card)
-            .show(ctx, |ui| {
-                ui.set_width((ctx.screen_rect().width() - 64.0).clamp(1.0, 390.0));
-                let accent = if matches!(self, Self::RecoverSnippet(_)) {
-                    ui.visuals().hyperlink_color
-                } else {
-                    ui.visuals().error_fg_color
-                };
-                ui.label(
-                    egui::RichText::new("VAULT  /  CONFIRM ACTION")
-                        .small()
-                        .strong()
-                        .color(accent),
-                );
-                ui.heading(heading);
-                ui.add_space(6.0);
-                ui.add(egui::Label::new(egui::RichText::new(&subject).strong()).truncate())
-                    .on_hover_text(&subject);
-                ui.label(effect);
-                ui.add_space(8.0);
-                ui.separator();
-                ui.weak("N or Esc to cancel · Tab to choose · Enter to activate");
-                ui.horizontal(|ui| {
-                    let cancel = ui.add_sized([100.0, 30.0], egui::Button::new("Cancel [Esc]"));
-                    if ui.memory(|m| m.top_modal_layer() != Some(ui.layer_id())) {
-                        cancel.request_focus();
-                    }
-                    let confirm =
-                        egui::Button::new(egui::RichText::new(button).strong().color(accent));
-                    (
-                        cancel.clicked(),
-                        ui.add_sized([148.0, 30.0], confirm).clicked(),
-                    )
-                })
-                .inner
-            });
-        let (cancel, confirm) = response.inner;
-        let cancelled = cancel
-            || response.should_close()
-            || (response.is_top_modal && pressed(ctx, Modifiers::NONE, Key::N));
-        if !cancelled {
-            if !response.is_top_modal || !(confirm || pressed(ctx, Modifiers::NONE, Key::Y)) {
-                return;
-            }
-            if let Err(e) = self.apply(app) {
-                app.message = format!("{e:#}");
+        let accent = match self {
+            Self::RecoverSnippet(_) | Self::Project(_) | Self::ArchiveSnippet(..) => Accent::Normal,
+            _ => Accent::Destructive,
+        };
+        match confirm::show(ctx, accent, prompt) {
+            Decision::Pending => return,
+            Decision::Cancel => {}
+            Decision::Confirm => {
+                if let Err(e) = self.apply(app) {
+                    app.message = format!("{e:#}");
+                }
             }
         }
         app.confirmation = None;
-        // A dismissed button must not keep the workspace's next shortcut for itself.
-        ctx.memory_mut(|m| m.stop_text_input());
-        ctx.request_repaint();
     }
 
     fn apply(self, app: &mut Workspace) -> Result<()> {
         match self {
+            Self::Project(change) => {
+                let message = change.apply(&mut app.vault)?;
+                app.project_changed(message);
+            }
+            Self::ArchiveSnippet(id, archive) => {
+                app.vault.update(|c| {
+                    ensure!(
+                        !matches!(c.draft, Some(Draft::Snippet(Some(target), _)) if target == id),
+                        "Resume the affected draft first"
+                    );
+                    c.snippets
+                        .get_mut(&id)
+                        .ok_or_else(|| anyhow::anyhow!("Snippet is missing"))?
+                        .archived = archive;
+                    Ok(())
+                })?;
+                app.project_changed(if archive {
+                    "Snippet archived."
+                } else {
+                    "Snippet returned to the active view."
+                });
+            }
             Self::DiscardDraft => {
                 app.vault.update(|c| {
                     ensure!(c.draft.take().is_some(), "No parked draft");
