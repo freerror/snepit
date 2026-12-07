@@ -6,6 +6,7 @@ mod batch;
 mod confirmation;
 mod merge;
 mod pane_keys;
+mod pages;
 mod projects;
 mod recovery;
 use confirmation::VaultAction;
@@ -23,6 +24,8 @@ pub struct Workspace {
     merge: Option<snepit::MergeReview>,
     filter: Filter,
     browser: Browser,
+    snippet_pages: pages::Pages<Id>,
+    project_pages: pages::Pages<(Id, String)>,
     projects: String,
     tags: String,
     selected: Option<Id>,
@@ -49,7 +52,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
+        Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), snippet_pages: Default::default(), project_pages: Default::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, message: String::new(), history: History::default() }
     }
 
@@ -119,11 +122,17 @@ impl Workspace {
         let projects = self.browser.projects(&self.vault, &self.filter, &self.projects);
         if let Nav::Project(Some(id)) = self.nav && !projects.iter().any(|p| p.0 == id) { self.nav = Nav::Project(None); }
         menu_open |= self.project_row(ui, None, "All projects");
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (id, path) in projects.iter() {
-                menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(*id), path)).inner;
-            }
+        let reveal = match self.nav {
+            Nav::Project(Some(id)) if self.scroll_cursor && self.pane == Pane::Sidebar => projects.iter().position(|p| p.0 == id),
+            _ => None,
+        };
+        if reveal.is_some() { self.scroll_cursor = false; }
+        let estimated_row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        let mut pages = std::mem::take(&mut self.project_pages);
+        pages.show(ui, &projects, pages::Layout { reveal, estimated_row_height },  |ui, (id, path)| {
+            menu_open |= ui.push_id(id, |ui| self.project_row(ui, Some(*id), path)).inner;
         });
+        self.project_pages = pages;
         (projects, menu_open)
     }
 
@@ -245,7 +254,8 @@ impl Workspace {
         });
         let ids = self.browser.snippets(&self.vault, &self.filter);
         self.sync_marks(&ids);
-        if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
+        let reset_selection = !self.selected.is_some_and(|id| ids.contains(&id));
+        if reset_selection { self.selected = ids.first().copied(); }
         let mut snippet_menu_open = false;
         let width = ctx.style().spacing.text_edit_width;
         let properties = egui::SidePanel::right("properties").default_width(width).max_width(width).show(ctx, |ui| self.properties_panel(ui));
@@ -255,13 +265,19 @@ impl Workspace {
             if ui.button("Recover deleted snippet… [Shift+R]").clicked() { self.open_recovery(); }
             self.batch_toolbar(ui, &ids);
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            let reveal = if self.pane == Pane::Snippets && std::mem::take(&mut self.scroll_cursor) {
+                self.selected.and_then(|id| ids.iter().position(|&row| row == id))
+            } else {
+                (reset_selection && !ids.is_empty()).then_some(0)
+            };
+            let mut pages = std::mem::take(&mut self.snippet_pages);
+            let estimated_row_height = ui.spacing().interact_size.y * 3.0;
+            pages.show(ui, &ids, pages::Layout { reveal, estimated_row_height }, |ui, &id| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                for &id in ids.iter() {
-                    snippet_menu_open |= ui.push_id(id, |ui| self.snippet_row(ui, id)).inner;
-                    ui.add(egui::Separator::default().spacing(1.0));
-                }
+                snippet_menu_open |= ui.push_id(id, |ui| self.snippet_row(ui, id)).inner;
+                ui.add(egui::Separator::default().spacing(1.0));
             });
+            self.snippet_pages = pages;
         });
         if self.context_editor.is_none() && !sidebar_menu_open && !snippet_menu_open { self.shortcuts(ctx, &ids, &projects); }
         // Paint after navigation so a click or shortcut moves the outline in this frame.
@@ -290,7 +306,6 @@ impl Workspace {
         let marked_title;
         let title = if marked { marked_title = format!("[x] {}", item.title); &marked_title } else { &item.title };
         let (row, copied) = rows::snippet(ui, self.selected == Some(id), title, preview, pressed);
-        if self.pane == Pane::Snippets && self.selected == Some(id) && std::mem::take(&mut self.scroll_cursor) { row.scroll_to_me(None); }
         if copied { self.copy_snippet(ui.ctx(), id); }
         if row.clicked() {
             row.surrender_focus();

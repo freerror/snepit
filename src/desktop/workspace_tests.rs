@@ -58,6 +58,72 @@ fn vault_fixture() -> Result<(tempfile::TempDir, Vault)> {
 }
 
 #[test]
+fn switching_large_projects_keeps_keyboard_jumps_visible() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    let mut projects = Vec::new();
+    vault.update(|c| {
+        for name in ["Left", "Right"] {
+            let project = c.add_project(Project {
+                title: name.into(),
+                ..Default::default()
+            });
+            projects.push(project);
+            for n in 0..300 {
+                c.add_snippet(Snippet {
+                    title: format!("{name} {n:03}.toml"),
+                    body: format!("field = {n} # preview\n").repeat(1 + n % 5),
+                    project: Some(project),
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    frame(&ctx, &mut app, vec![]);
+    let started = std::time::Instant::now();
+    for &project in projects.iter().cycle().take(8) {
+        app.filter.project = Some(project);
+        frame(&ctx, &mut app, vec![]);
+    }
+    eprintln!("8 project switch frames: {:?}", started.elapsed());
+    // The last snippet is well outside the starting viewport. Check the middle pane,
+    // not the duplicated title in Properties, to ensure the list actually scrolled.
+    let _ = ctx.run(
+        RawInput {
+            modifiers: Modifiers::SHIFT,
+            events: vec![Event::Key {
+                key: Key::G,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::SHIFT,
+            }],
+            ..Default::default()
+        },
+        |ctx| app.show(ctx),
+    );
+    frame(&ctx, &mut app, vec![]);
+    let out = frame(&ctx, &mut app, vec![]);
+    assert_eq!(
+        app.vault.collection().snippets[&app.selected.unwrap()].title,
+        "Right 299.toml"
+    );
+    let tail = "field = 299 # preview\n".repeat(5);
+    let painted = |out: &FullOutput, text: &str| {
+        out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == text && s.clip_rect.intersects(Rect::from_min_size(t.pos, t.galley.size()))))
+    };
+    assert!(painted(&out, tail.trim_end()));
+    click(&ctx, &mut app, "Left", PointerButton::Primary);
+    assert!(painted(
+        &frame(&ctx, &mut app, vec![]),
+        "field = 0 # preview"
+    ));
+    Ok(())
+}
+
+#[test]
 fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
     use PointerButton::Primary;
     let (_temp, mut vault) = vault_fixture()?;
