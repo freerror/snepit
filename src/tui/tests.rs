@@ -52,6 +52,32 @@ fn open(path: &Path) -> Result<App> {
 }
 
 #[test]
+fn merge_review_keys_require_explicit_apply() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("local.git");
+    let source = temp.path().join("incoming.git");
+    let mut app = App::new(Vault::init(&path, fixture_key())?);
+    drop(git2::build::RepoBuilder::new().bare(true).branch("vault").clone(path.to_str().unwrap(), &source)?);
+    let mut other = Vault::open(&source, fixture_key())?;
+    other.update(|c| { c.scratch = "incoming scratch".into(); Ok(()) })?;
+    app.vault.update(|c| { c.scratch = "local scratch".into(); Ok(()) })?;
+    let review = |app: &mut App| {
+        press(app, "I");
+        app.paste(source.to_str().unwrap());
+        key(app, K::Enter);
+    };
+    review(&mut app);
+    press(&mut app, "id");
+    assert!(app.modal.is_none(), "{}", app.notice);
+    assert_eq!(app.data().scratch, "local scratch");
+    review(&mut app);
+    key(&mut app, K::Enter);
+    assert!(app.modal.is_none(), "{}", app.notice);
+    assert_eq!(app.data().scratch, "incoming scratch");
+    Ok(())
+}
+
+#[test]
 fn capture_title_can_be_kept_or_replaced() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);

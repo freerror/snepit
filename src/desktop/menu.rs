@@ -12,6 +12,7 @@ pub struct Menu {
     clipboard_focus: Option<Id>,
     help: Option<Help>,
     export: Option<ExportDialog>,
+    pub merge_requested: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -117,6 +118,10 @@ impl Menu {
                 .clicked()
             {
                 self.export = Some(ExportDialog::default());
+                ui.close_menu();
+            }
+            if ui.add_enabled(unlocked, Button::new("Merge from vault…")).clicked() {
+                self.merge_requested = true;
                 ui.close_menu();
             }
             ui.separator();

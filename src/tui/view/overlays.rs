@@ -19,6 +19,7 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect, pointer: &mut 
         vertical: 0,
     });
     match modal {
+        Modal::Merge(merge) => merge.draw(frame, area),
         Modal::LoadingDeletedSnippets => {
             let rect = centered(area, 3);
             frame.render_widget(Clear, rect);

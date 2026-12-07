@@ -42,6 +42,7 @@ EDITOR       New projects and snippets start in Insert; existing items open in N
              Insert: Ctrl+a select entire field; Enter newline; Ctrl+z/y undo/redo.
              Normal: u/Ctrl+r undo/redo, y copy field, d clear.
 SCRATCH      \\ focus scratch  •  Ctrl+s save  •  Esc normal, save/unfocus, then close.
+MERGE        I merge from another copy of this vault. Review before applying; d defer, Esc cancel.
 GENERAL      u undo / Ctrl+r redo session changes (adds history)
              ? help  •  T cycle theme (Terminal / Lagoon / Plum / Tokyo Night)  •  Ctrl+l redraw  •  q or Ctrl+c quit (main screen)
 ";

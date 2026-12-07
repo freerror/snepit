@@ -168,6 +168,7 @@ impl eframe::App for Desktop {
         if let Screen::Open(app) = &mut self.screen && self.menu.tray.typing_dialog(ctx, app) { return; }
         let vault = match &self.screen { Screen::Open(app) => Some(app.vault()), Screen::Locked(_) => None };
         self.menu.show(ctx, vault);
+        if std::mem::take(&mut self.menu.merge_requested) && let Screen::Open(app) = &mut self.screen { app.start_merge(frame); }
         #[cfg(windows)]
         if let Screen::Open(app) = &mut self.screen && self.menu.take_search_request() {
             app.request_title_search();

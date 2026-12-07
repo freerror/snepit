@@ -4,6 +4,7 @@ use std::rc::Rc;
 use snepit::query::SnippetMarks;
 mod batch;
 mod confirmation;
+mod merge;
 mod pane_keys;
 mod projects;
 use confirmation::DestructiveAction;
@@ -18,6 +19,7 @@ mod tests;
 
 pub struct Workspace {
     vault: Vault,
+    merge: Option<snepit::MergeReview>,
     filter: Filter,
     browser: Browser,
     projects: String,
@@ -46,7 +48,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None,
+        Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
@@ -189,6 +191,7 @@ impl Workspace {
         egui::TopBottomPanel::bottom("notice").show(ctx, |ui| {
             ui.label(if self.message.is_empty() { "Local encrypted vault" } else { &self.message });
         });
+        if self.show_merge(ctx) { return; }
         if self.project_dialog.is_some() {
             self.show_project_dialog(ctx);
             if self.editor.is_some() && ctx.input(|i| i.viewport().close_requested()) && let Err(e) = self.finish(Action::Park) {

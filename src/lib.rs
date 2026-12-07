@@ -17,4 +17,4 @@ pub mod query;
 pub mod revision_labels;
 mod store;
 pub mod template;
-pub use store::{HistoryJob, PreparedHistory, Revision, SnippetRecovery, Vault};
+pub use store::{HistoryJob, MergeConflict, MergeReview, PreparedHistory, Revision, SnippetRecovery, Vault};

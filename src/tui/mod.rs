@@ -6,6 +6,7 @@ mod help;
 mod history;
 mod keys;
 mod labels;
+mod merge;
 mod modal;
 mod mouse;
 #[cfg(test)]

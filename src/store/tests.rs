@@ -164,6 +164,7 @@ fn advance_without_session_lock(vault: &Vault) -> Result<()> {
     let snapshot = super::Snapshot {
         collection: vault.collection().clone(),
         parent: super::parent_hash(vault.head),
+        merged_parent: None,
         activity: Default::default(),
     };
     let bytes = super::sql::seal(vault.repo.path(), &vault.secret, &snapshot)?;

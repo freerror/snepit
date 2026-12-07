@@ -7,6 +7,8 @@ use zeroize::Zeroizing;
 
 mod export;
 mod history;
+mod merge;
+pub use merge::{MergeConflict, MergeReview};
 mod platform;
 mod projects;
 #[cfg(all(test, target_os = "linux"))]
@@ -28,6 +30,8 @@ struct Snapshot {
     // Bind the plaintext Git parent pointer to the encrypted snapshot. Git's
     // object hashes then bind the rest of the chain without exposing item IDs.
     parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merged_parent: Option<String>,
     #[serde(deserialize_with = "read_activity")]
     activity: ActivityMap,
 }
@@ -188,7 +192,16 @@ impl Vault {
         self.save_edit(next, Some(revision.snippet))
     }
 
-    fn save(&mut self, mut collection: Collection, restored: Option<Id>) -> Result<()> {
+    fn save(&mut self, collection: Collection, restored: Option<Id>) -> Result<()> {
+        self.save_with_parent(collection, restored, None)
+    }
+
+    fn save_with_parent(
+        &mut self,
+        mut collection: Collection,
+        restored: Option<Id>,
+        merged: Option<Oid>,
+    ) -> Result<()> {
         collection.validate()?;
         let signer = Signature::now("snepit", "vault@localhost")?;
         let activity = changes(self.collection(), &collection, restored);
@@ -196,6 +209,7 @@ impl Vault {
         let next = Snapshot {
             collection,
             parent: parent_hash(self.head),
+            merged_parent: parent_hash(merged),
             activity,
         };
         let mut tx = self.repo.transaction()?;
@@ -206,7 +220,12 @@ impl Vault {
             "Vault changed on disk; reopen it before saving to avoid overwriting changes"
         );
         let bytes = sql::seal(self.repo.path(), &self.secret, &next)?;
-        let id = write_commit(&self.repo, self.head, &bytes, &signer)?;
+        let id = write_commit(
+            &self.repo,
+            self.head.into_iter().chain(merged),
+            &bytes,
+            &signer,
+        )?;
         tx.set_target(BRANCH, id, Some(&signer), "Save vault revision")?;
         tx.commit()?;
         self.head = Some(id);
@@ -234,7 +253,7 @@ fn branch_tip(repo: &Repository) -> Result<Option<Oid>> {
 
 fn write_commit(
     repo: &Repository,
-    head: Option<Oid>,
+    heads: impl IntoIterator<Item = Oid>,
     bytes: &[u8],
     signer: &Signature<'_>,
 ) -> Result<Oid> {
@@ -242,8 +261,11 @@ fn write_commit(
     let mut tree = repo.treebuilder(None)?;
     tree.insert(BLOB, blob, 0o100644)?;
     let tree = repo.find_tree(tree.write()?)?;
-    let parent = head.map(|id| repo.find_commit(id)).transpose()?;
-    let parents: Vec<_> = parent.iter().collect();
+    let commits = heads
+        .into_iter()
+        .map(|id| repo.find_commit(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let parents: Vec<_> = commits.iter().collect();
     Ok(repo.commit(None, signer, signer, "Save vault revision", &tree, &parents)?)
 }
 
@@ -252,17 +274,27 @@ fn parent_hash(parent: Option<Oid>) -> Option<String> {
 }
 
 fn read_snapshot(repo: &Repository, secret: &str, commit: &Commit<'_>) -> Result<Snapshot> {
+    read_snapshot_in(repo, secret, commit, repo.path())
+}
+
+fn read_snapshot_in(
+    repo: &Repository,
+    secret: &str,
+    commit: &Commit<'_>,
+    staging: &Path,
+) -> Result<Snapshot> {
     ensure!(
-        commit.parent_count() <= 1,
-        "Unexpected merge in offline vault history"
+        commit.parent_count() <= 2,
+        "Unexpected parent count in vault history"
     );
     let tree = commit.tree()?;
     ensure!(tree.len() == 1, "Invalid vault snapshot tree");
     let entry = tree.get_name(BLOB).context("Encrypted snapshot missing")?;
     let blob = repo.find_blob(entry.id())?;
-    let snapshot: Snapshot = sql::unseal(repo.path(), secret, blob.content())?;
+    let snapshot: Snapshot = sql::unseal(staging, secret, blob.content())?;
     ensure!(
-        snapshot.parent == parent_hash(commit.parent_ids().next()),
+        snapshot.parent == parent_hash(commit.parent_ids().next())
+            && snapshot.merged_parent == parent_hash(commit.parent_ids().nth(1)),
         "Encrypted snapshot does not match its Git parent"
     );
     Ok(snapshot)
