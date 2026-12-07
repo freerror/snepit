@@ -4,7 +4,7 @@ use ratatui::{layout::Rect, widgets::ListState};
 use snepit::{
     Revision, Vault,
     model::{Collection, Id, Snippet},
-    query::{Filter, fuzzy},
+    query::{Filter, SnippetMarks, fuzzy},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -31,6 +31,7 @@ pub struct App {
     pub focus: Pane,
     pub navigation: Vec<Nav>,
     pub snippets: Vec<Id>,
+    pub marks: SnippetMarks,
     versions: Vec<Revision>,
     history_for: Option<Id>,
     pub shown: Vec<usize>,
@@ -64,6 +65,7 @@ impl App {
             focus: Pane::Middle,
             navigation: Vec::new(),
             snippets: Vec::new(),
+            marks: SnippetMarks::default(),
             versions: Vec::new(),
             history_for: None,
             history_load: HistoryLoad::default(),
@@ -132,6 +134,7 @@ impl App {
         let snippet = self.snippet_id();
         self.navigation = self.navigation_items();
         self.snippets = self.filter.snippets(self.data());
+        self.marks.retain_visible(&self.snippets);
         let left = self.navigation.iter().position(|item| Some(*item) == nav);
         let middle = self.snippets.iter().position(|item| Some(*item) == snippet);
         retain_index(&mut self.left, left, self.navigation.len());

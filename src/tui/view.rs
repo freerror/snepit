@@ -90,6 +90,9 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, rect: Rect) {
         Sort::Recent => "recent",
     };
     let mut filters = vec![format!("{} results · sort: {sort}", app.snippets.len())];
+    if app.marks.count() != 0 {
+        filters.insert(0, format!("{} marked · B delete · Esc clear", app.marks.count()));
+    }
     if !app.project_search.is_empty() {
         filters.push(format!("projects: {}", line(&app.project_search)));
     }
@@ -179,9 +182,10 @@ fn draw_left(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 const PREVIEW_LINES: u16 = 3;
 pub(super) const SNIPPET_ROW_HEIGHT: u16 = 1 + PREVIEW_LINES;
 
-fn snippet_row(item: &snepit::model::Snippet) -> ListItem<'static> {
+fn snippet_row(item: &snepit::model::Snippet, marked: bool) -> ListItem<'static> {
+    let title = line(&item.title);
     let mut rows = vec![Line::styled(
-        line(&item.title),
+        if marked { format!("[x] {title}") } else { title },
         Style::default().add_modifier(Modifier::BOLD),
     )];
     let body = item.body.lines().skip_while(|s| s.trim().is_empty());
@@ -214,7 +218,7 @@ fn draw_middle(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let entries: Vec<_> = app
         .snippets
         .iter()
-        .map(|id| snippet_row(&app.data().snippets[id]))
+        .map(|id| snippet_row(&app.data().snippets[id], app.marks.contains(*id)))
         .collect();
     frame.render_stateful_widget(
         list(entries, " Snippets ", app.focus == Pane::Middle),

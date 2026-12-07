@@ -154,6 +154,7 @@ impl Picker {
 pub enum Confirm {
     Archive(Target, bool),
     Delete(Target),
+    DeleteMarked(Vec<Id>),
     Restore(Revision),
     RecoverProject(Id),
     RecoverSnippet(Box<SnippetRecovery>),

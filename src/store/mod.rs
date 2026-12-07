@@ -141,6 +141,19 @@ impl Vault {
         self.save_edit(next, None)
     }
 
+    /// Remove the confirmed IDs together, preserving earlier encrypted revisions.
+    pub fn delete_snippets(&mut self, ids: &[Id]) -> Result<()> {
+        ensure!(!ids.is_empty(), "No snippets selected");
+        self.update(|data| {
+            for id in ids {
+                data.snippets
+                    .remove(id)
+                    .context("A selected snippet is missing")?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn version(&self, revision: &Revision) -> Result<Snippet> {
         let commit = self.repo.find_commit(revision.commit)?;
         read_snapshot(&self.repo, &self.secret, &commit)?

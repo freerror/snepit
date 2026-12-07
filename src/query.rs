@@ -3,7 +3,9 @@ use crate::model::{Collection, Id, ItemTarget, Snippet, Status};
 use std::{cmp::Reverse, collections::BTreeSet};
 
 mod browser;
+mod marks;
 pub use browser::Browser;
+pub use marks::SnippetMarks;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sort {

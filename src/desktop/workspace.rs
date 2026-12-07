@@ -1,5 +1,8 @@
 use super::{editor::{Action, ContextEditor, Editor}, history::History, menu::command, rows};
 use super::{fill::Output, navigation::{Nav, Pane, navigate, pressed}};
+use std::rc::Rc;
+use snepit::query::SnippetMarks;
+mod batch;
 mod confirmation;
 mod pane_keys;
 mod projects;
@@ -20,6 +23,8 @@ pub struct Workspace {
     projects: String,
     tags: String,
     selected: Option<Id>,
+    marks: SnippetMarks,
+    mark_scope: Option<Rc<[Id]>>,
     pane: Pane,
     nav: Nav,
     pending_g: bool,
@@ -40,7 +45,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None,
+        Self { #[cfg(windows)] type_request: None, vault, browser: Browser::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, pending_archive: None, message: String::new(), history: History::default() }
     }
 
@@ -238,6 +243,7 @@ impl Workspace {
             });
         });
         let ids = self.browser.snippets(&self.vault, &self.filter);
+        self.sync_marks(&ids);
         if !self.selected.is_some_and(|id| ids.contains(&id)) { self.selected = ids.first().copied(); }
         let mut snippet_menu_open = false;
         let width = ctx.style().spacing.text_edit_width;
@@ -245,6 +251,7 @@ impl Workspace {
         let snippets = egui::CentralPanel::default().show(ctx, |ui| {
             self.focus_on_click(ui, Pane::Snippets);
             ui.horizontal(|ui| { ui.heading(format!("Snippets ({})", ids.len())); if ui.button("+ Capture").clicked() { self.create(false, self.filter.project); } });
+            self.batch_toolbar(ui, &ids);
             if ids.is_empty() { ui.weak("No matching snippets. Capture one or change the filters."); }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -263,7 +270,7 @@ impl Workspace {
         };
         let stroke = egui::Stroke::new(2.0_f32, ctx.style().visuals.hyperlink_color);
         ctx.layer_painter(active.layer_id).rect_stroke(active.interact_rect, 0, stroke, egui::StrokeKind::Inside);
-        if let Some(action) = self.confirmation { action.show(ctx, self); return; }
+        if let Some(action) = self.confirmation.clone() { action.show(ctx, self); return; }
         if self.pending_archive.is_some() { self.archive_dialog(ctx); return; }
         match self.history.show_dialog(ctx, &mut self.vault) {
             Ok(true) => self.message = "Restored content as a new revision.".into(),
@@ -276,16 +283,21 @@ impl Workspace {
         let item = &self.vault.collection().snippets[&id];
         let preview = super::code::preview(ui, item);
         let pressed = super::feedback::pressed(ui.ctx(), super::feedback::Target::Row(id));
-        let (row, copied) = rows::snippet(ui, self.selected == Some(id), &item.title, preview, pressed);
+        let marked = self.marks.contains(id);
+        let marked_title;
+        let title = if marked { marked_title = format!("[x] {}", item.title); &marked_title } else { &item.title };
+        let (row, copied) = rows::snippet(ui, self.selected == Some(id), title, preview, pressed);
         if self.pane == Pane::Snippets && self.selected == Some(id) && std::mem::take(&mut self.scroll_cursor) { row.scroll_to_me(None); }
         if copied { self.copy_snippet(ui.ctx(), id); }
         if row.clicked() {
             row.surrender_focus();
+            if ui.input(|i| i.modifiers.ctrl) { self.marks.toggle(id); }
             self.selected = Some(id);
             self.pane = Pane::Snippets;
             ui.ctx().request_repaint();
         }
         row.context_menu(|ui| {
+            if command(ui, if marked { "Unmark [b]" } else { "Mark [b]" }, Modifiers::NONE, Key::B) { self.marks.toggle(id); }
             let archive = if self.vault.collection().snippets[&id].archived { "Restore from archive [r]" } else { "Archive [r]" };
             if command(ui, "Copy content [y]", Modifiers::NONE, Key::Y) { self.copy_snippet(ui.ctx(), id); }
             if self.vault.collection().snippets[&id].expand_on_copy && ui.button("Fill, copy & save").clicked() { ui.close_menu(); self.resolve(ui.ctx(), id, Output::ReviewAndCopy); }
@@ -297,6 +309,7 @@ impl Workspace {
     }
 
     fn snippet_keys(&mut self, ctx: &egui::Context, ids: &[Id]) {
+        if self.batch_keys(ctx, ids) { return; }
         let key = |k| pressed(ctx, Modifiers::NONE, k);
         if key(Key::A) { self.create(false, self.filter.project); return; }
         if let Some(id) = self.selected {

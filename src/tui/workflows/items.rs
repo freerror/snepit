@@ -106,6 +106,19 @@ impl App {
         Ok(())
     }
 
+    pub fn confirm_marked_delete(&mut self) -> Result<()> {
+        let ids: Vec<_> = self.marks.ids().collect();
+        ensure!(!ids.is_empty(), "Mark snippets with b or Ctrl+a first");
+        self.modal = Some(Modal::Confirm(
+            format!(
+                "Delete {} marked snippets from the live vault? Earlier encrypted revisions remain.",
+                ids.len()
+            ),
+            Confirm::DeleteMarked(ids),
+        ));
+        Ok(())
+    }
+
     pub fn confirm_delete(&mut self) -> Result<()> {
         self.confirm_delete_target(self.target()?);
         Ok(())
@@ -137,6 +150,13 @@ impl App {
             }
             Confirm::Archive(target, archived) => self.set_archived(*target, *archived)?,
             Confirm::Delete(target) => self.delete(*target)?,
+            Confirm::DeleteMarked(ids) => {
+                self.vault.delete_snippets(ids)?;
+                self.after_save(&format!(
+                    "Deleted {} marked snippets; u to undo or R to recover",
+                    ids.len()
+                ));
+            }
             Confirm::RecoverSnippet(plan) => {
                 let id = self.vault.apply_snippet_recovery(plan)?;
                 self.after_save(if plan.needs_unfiled() {
@@ -161,10 +181,7 @@ impl App {
                 self.after_save("Project deleted; w then R to recover it and its contents");
             }
             Target::Snippet(id) => {
-                self.vault.update(|data| {
-                    data.snippets.remove(&id);
-                    Ok(())
-                })?;
+                self.vault.delete_snippets(&[id])?;
                 self.after_save("Snippet deleted; press R in Snippets to recover it");
             }
         }

@@ -1,10 +1,11 @@
 use super::{Draft, Id, Key, Modifiers, Workspace, egui, pressed};
 use anyhow::{Result, ensure};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum DestructiveAction {
     DiscardDraft,
     DeleteProject(Id),
+    DeleteMarked(super::Rc<[Id]>),
 }
 
 impl DestructiveAction {
@@ -27,6 +28,12 @@ impl DestructiveAction {
                     "Discard draft [Y]",
                 )
             }
+            Self::DeleteMarked(ref ids) => (
+                "Delete marked snippets?",
+                format!("{} marked for deletion", ids.len()),
+                "This removes the marked snippets from the live vault. Earlier encrypted revisions remain.",
+                "Delete marked [Y]",
+            ),
             Self::DeleteProject(id) => (
                 "Delete project?",
                 data.project_path(id),
@@ -96,6 +103,12 @@ impl DestructiveAction {
                     Ok(())
                 })?;
                 app.message = "Draft discarded from the live vault.".into();
+            }
+            Self::DeleteMarked(ids) => {
+                app.vault.delete_snippets(&ids)?;
+                app.marks.clear();
+                app.history.invalidate();
+                app.message = format!("Deleted {} marked snippets.", ids.len());
             }
             Self::DeleteProject(id) => {
                 app.vault.delete_project(id)?;

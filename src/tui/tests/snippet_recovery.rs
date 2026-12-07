@@ -2,6 +2,38 @@ use super::*;
 use snepit::model::{Draft, Project, Snippet};
 
 #[test]
+fn bulk_delete_is_atomic_and_undo_restores_the_batch() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    for title in ["One", "Two", "Three"] {
+        create_snippet(&mut app, title, "body");
+    }
+    app.key(KeyEvent::new(K::Char('a'), M::CONTROL));
+    let keep = app.selected_snippet()?;
+    press(&mut app, "bBn");
+    assert_eq!((app.marks.count(), app.data().snippets.len()), (2, 3));
+    let id = app.marks.ids().last().unwrap();
+    app.vault.update(|c| {
+        c.draft = Some(Draft::Snippet(Some(id), c.snippets[&id].clone()));
+        Ok(())
+    })?;
+    press(&mut app, "Dy");
+    assert!(app.notice.contains("parked draft"));
+    assert_eq!(app.data().snippets.len(), 3);
+    key(&mut app, K::Esc);
+    app.vault.update(|c| {
+        c.draft = None;
+        Ok(())
+    })?;
+    press(&mut app, "By");
+    assert_eq!(app.snippets, vec![keep]);
+    assert_eq!(app.marks.count(), 0);
+    press(&mut app, "u");
+    assert_eq!(app.snippets.len(), 3);
+    Ok(())
+}
+
+#[test]
 fn recover_last_snippet_after_restart_without_reverting_workspace() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");

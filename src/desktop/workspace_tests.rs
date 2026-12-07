@@ -58,6 +58,44 @@ fn vault_fixture() -> Result<(tempfile::TempDir, Vault)> {
 }
 
 #[test]
+fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
+    use PointerButton::Primary;
+    let (_temp, mut vault) = vault_fixture()?;
+    vault.update(|c| {
+        for title in ["Batch 1", "Keep", "Batch 2"] {
+            c.add_snippet(Snippet {
+                title: title.into(),
+                ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    let ctx = Context::default();
+    let mut app = Workspace::new(vault);
+    click(&ctx, &mut app, "Mark all", Primary);
+    assert_eq!(app.marks.count(), 3);
+    app.filter.title = "Batch".into();
+    click(&ctx, &mut app, "Delete marked (2)…", Primary);
+    click(&ctx, &mut app, "Cancel [Esc]", Primary);
+    assert_eq!(
+        (app.vault.collection().snippets.len(), app.marks.count()),
+        (3, 2)
+    );
+    click(&ctx, &mut app, "Delete marked (2)…", Primary);
+    click(&ctx, &mut app, "Delete marked [Y]", Primary);
+    let titles: Vec<_> = app
+        .vault
+        .collection()
+        .snippets
+        .values()
+        .map(|s| &s.title)
+        .collect();
+    assert_eq!(titles, ["Keep"]);
+    assert_eq!(app.marks.count(), 0);
+    Ok(())
+}
+
+#[test]
 fn row_copy_uses_the_clicked_snippet_and_leaves_selection_alone() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
     let literal = "line one\r\n{% include \"99\" %}\r\n";

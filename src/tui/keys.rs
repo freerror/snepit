@@ -56,6 +56,10 @@ impl App {
             self.quit = true;
             return Ok(());
         }
+        if self.focus == Pane::Middle && ctrl(key, 'a') {
+            self.marks.select_all(&self.snippets);
+            return Ok(());
+        }
         if ctrl(key, 'l') {
             self.redraw = true;
             return Ok(());
@@ -106,6 +110,7 @@ impl App {
 
     fn filter_key(&mut self, code: K) -> bool {
         match code {
+            K::Esc if self.marks.count() != 0 => self.marks.clear(),
             K::Esc if self.scratch_open => self.scratch_open = false,
             K::Esc => {
                 self.filter = Filter {
@@ -156,6 +161,13 @@ impl App {
             K::Char('s') => self.set_status()?,
             K::Char('m' | 'M') => self.move_picker()?,
             K::Char('r') => self.archive()?,
+            K::Char('b') if self.focus == Pane::Middle => {
+                self.marks.toggle(self.selected_snippet()?)
+            }
+            K::Char('B') if self.focus == Pane::Middle => self.confirm_marked_delete()?,
+            K::Char('D') if self.focus == Pane::Middle && self.marks.count() != 0 => {
+                self.confirm_marked_delete()?
+            }
             K::Char('D') => self.confirm_delete()?,
             K::Char('y') => self.copy_or_fill(false)?,
             K::Char('F') => self.copy_or_fill(true)?,
