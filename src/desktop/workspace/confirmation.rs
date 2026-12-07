@@ -99,10 +99,7 @@ impl VaultAction {
 
     fn apply(self, app: &mut Workspace) -> Result<()> {
         match self {
-            Self::Project(change) => {
-                let message = change.apply(&mut app.vault)?;
-                app.project_changed(message);
-            }
+            Self::Project(change) => change.apply(app)?,
             Self::ArchiveSnippet(id, archive) => {
                 app.vault.update(|c| {
                     ensure!(

@@ -986,6 +986,8 @@ fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -
         app.vault.collection().projects.is_empty() && app.vault.collection().snippets.is_empty()
     );
     assert_eq!(app.filter.project, None);
+    app.filter.title = "no match".into();
+    app.projects = "no match".into();
     for confirm in [false, true] {
         click(&ctx, &mut app, "All projects", Secondary);
         click(
@@ -1014,6 +1016,65 @@ fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -
     let item = &app.vault.collection().snippets[&snippet];
     assert!(item.archived && item.project == Some(child));
     assert_eq!(app.vault.deleted_projects().count(), 0);
+    frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.selected, Some(snippet));
+    assert_eq!(app.filter.project, Some(root));
+    assert!(app.filter.archived && app.projects.is_empty());
+    assert!(app.message.contains("0 active and 1 archived"));
+    Ok(())
+}
+
+#[test]
+fn recovering_a_project_opens_its_active_rows_even_from_an_unrelated_scope() -> Result<()> {
+    let (temp, mut vault) = vault_fixture()?;
+    let (mut project, mut other, mut live, mut archived, mut previously_deleted) = (0, 0, 0, 0, 0);
+    vault.update(|c| {
+        project = c.add_project(Project {
+            title: "Restored".into(),
+            ..Default::default()
+        });
+        other = c.add_project(Project {
+            title: "Unrelated".into(),
+            ..Default::default()
+        });
+        let mut add = |name: &str, archived| {
+            c.add_snippet(Snippet {
+                title: name.into(),
+                project: Some(project),
+                archived,
+                ..Default::default()
+            })
+        };
+        live = add("Active", false);
+        archived = add("Archived", true);
+        previously_deleted = add("Already deleted", false);
+        Ok(())
+    })?;
+    vault.delete_snippets(&[previously_deleted])?;
+    vault.delete_project(project)?;
+    let mut app = Workspace::new(vault);
+    app.filter.project = Some(other);
+    app.filter.archived = true;
+    app.filter.content = "unrelated".into();
+    projects::Change::Recover(project).apply(&mut app)?;
+    frame(&Context::default(), &mut app, vec![]);
+    assert_eq!(
+        (app.filter.project, app.selected),
+        (Some(project), Some(live))
+    );
+    assert!(!app.filter.archived);
+    assert!(app.message.contains("1 active and 1 archived"));
+    drop(app);
+    let vault = Vault::open(
+        &temp.path().join("vault.git"),
+        String::from("project fixture passphrase").into(),
+    )?;
+    let saved = &vault.collection().snippets;
+    assert_eq!(
+        (saved[&live].project, saved[&archived].project),
+        (Some(project), Some(project))
+    );
+    assert!(saved[&archived].archived && !saved.contains_key(&previously_deleted));
     Ok(())
 }
 

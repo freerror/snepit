@@ -11,6 +11,7 @@ mod merge;
 pub use merge::{MergeConflict, MergeReview};
 mod platform;
 mod projects;
+pub use projects::RecoveredSnippets;
 #[cfg(all(test, target_os = "linux"))]
 mod regressions;
 mod sql;

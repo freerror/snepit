@@ -104,27 +104,28 @@ impl Change {
         }
     }
 
-    pub(super) fn apply(self, vault: &mut Vault) -> Result<&'static str> {
+    pub(super) fn apply(self, app: &mut Workspace) -> Result<()> {
         match self {
             Self::Recover(id) => {
-                vault.recover_project(id)?;
-                Ok("Project and its contents recovered from history.")
+                let restored = app.vault.recover_project(id)?;
+                app.show_recovered_project(id, restored);
             }
             Self::Archive(id, archived) => {
-                vault.update(|c| {
+                app.vault.update(|c| {
                     c.projects
                         .get_mut(&id)
                         .context("Project is missing")?
                         .archived = archived;
                     Ok(())
                 })?;
-                Ok(if archived {
+                app.project_changed(if archived {
                     "Project archived."
                 } else {
                     "Project returned to the active view."
-                })
+                });
             }
         }
+        Ok(())
     }
 }
 
@@ -334,6 +335,37 @@ impl Workspace {
             Ok(next) => self.project_dialog = next,
             Err(e) => self.message = format!("{e:#}"),
         }
+    }
+
+    fn show_recovered_project(&mut self, id: Id, restored: snepit::RecoveredSnippets) {
+        let snepit::RecoveredSnippets { active, archived } = restored;
+        let project_archived = self.vault.collection().projects[&id].archived;
+        let show_archive = if active == 0 && archived == 0 {
+            project_archived
+        } else {
+            archived > 0 && (active == 0 || project_archived)
+        };
+        self.filter = Filter {
+            project: Some(id),
+            archived: show_archive,
+            sort: self.filter.sort,
+            ..Default::default()
+        };
+        self.projects.clear();
+        self.tags.clear();
+        self.selected = self
+            .browser
+            .snippets(&self.vault, &self.filter)
+            .first()
+            .copied();
+        self.pane = Pane::Snippets;
+        self.scroll_cursor = true;
+        // An archived root can contain active snippets. If only the active view has
+        // rows, keep the recovered snippet selected when scope falls back to All projects.
+        self.project_changed(&format!(
+            "Project recovered: {active} active and {archived} archived snippets."
+        ));
+        self.nav = Nav::Project(self.filter.project);
     }
 
     pub(super) fn project_changed(&mut self, message: &str) {

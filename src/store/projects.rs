@@ -3,6 +3,13 @@ use crate::model::{DeletedProject, Id};
 use anyhow::{Context, Result, ensure};
 use git2::Oid;
 
+/// Snippets reinstated with the subtree in the successful recovery revision.
+#[derive(Debug, Default)]
+pub struct RecoveredSnippets {
+    pub active: usize,
+    pub archived: usize,
+}
+
 impl Vault {
     pub fn deleted_projects(&self) -> impl Iterator<Item = (Id, &str)> {
         self.collection()
@@ -46,7 +53,7 @@ impl Vault {
     }
 
     /// Merge only the selected subtree from its last live snapshot, never reset the branch.
-    pub fn recover_project(&mut self, id: Id) -> Result<()> {
+    pub fn recover_project(&mut self, id: Id) -> Result<RecoveredSnippets> {
         let entry = self
             .collection()
             .deleted_projects
@@ -75,12 +82,19 @@ impl Vault {
             next.projects
                 .insert(key, old.projects.remove(&key).unwrap());
         }
+        let mut restored = RecoveredSnippets::default();
         for key in snippets {
-            next.snippets
-                .insert(key, old.snippets.remove(&key).unwrap());
+            let item = old.snippets.remove(&key).unwrap();
+            if item.archived {
+                restored.archived += 1;
+            } else {
+                restored.active += 1;
+            }
+            next.snippets.insert(key, item);
         }
         next.deleted_projects.remove(&id);
         // This is restoration, not new capture: preserve archived items and their parents.
-        self.save_edit(next, None)
+        self.save_edit(next, None)?;
+        Ok(restored)
     }
 }
