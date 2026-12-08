@@ -121,6 +121,42 @@ fn rejects_nonlocal_cleartext_and_embedded_credentials() {
     }
 }
 
+// scripts/test-sync-transport.mjs supplies an ephemeral, untrusted TLS issuer and two listeners.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "run with node scripts/test-sync-transport.mjs"]
+async fn native_tls_and_redirect_policy() -> Result<()> {
+    let https = env::var("SNEPIT_TEST_HTTPS_URL")?;
+    let http = env::var("SNEPIT_TEST_REDIRECT_URL")?;
+    let cert = std::fs::read(env::var_os("SNEPIT_TEST_CERT").context("Missing test CA")?)?;
+    let token = "x".repeat(32);
+
+    // Positive control: the same server and hostname work when we trust its certificate.
+    let trusted = reqwest::Client::builder()
+        .tls_backend_native()
+        .tls_certs_merge([reqwest::Certificate::from_pem(&cert)?])
+        .build()?;
+    assert_eq!(
+        trusted
+            .get(format!("{https}/head"))
+            .send()
+            .await?
+            .text()
+            .await?,
+        "null"
+    );
+    let error = Mirror::new(&https, &token)?.head().await.unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_connect),
+        "{error:#}"
+    );
+
+    // The redirect target returns a valid head if followed; the fixture also counts visits.
+    assert!(Mirror::new(&http, &token)?.head().await.is_err());
+    Ok(())
+}
+
 // Run against a disposable, empty snepit-sync-server backed by PostgreSQL.
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "requires SNEPIT_TEST_SYNC_URL and SNEPIT_TEST_SYNC_TOKEN for an empty test mirror"]

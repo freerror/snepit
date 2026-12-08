@@ -38,6 +38,7 @@ impl Mirror {
         let mut headers = header::HeaderMap::new();
         headers.insert(header::AUTHORIZATION, auth);
         let http = Client::builder()
+            .tls_backend_native()
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
