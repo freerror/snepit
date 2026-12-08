@@ -10,6 +10,7 @@ struct Field {
     ending: &'static str,
     editable: bool,
     multiline: bool,
+    initial_state: Option<egui::text_edit::TextEditState>,
 }
 
 impl Field {
@@ -17,7 +18,14 @@ impl Field {
         let ending = if raw.contains("\r\n") { "\r\n" } else if raw.contains('\r') { "\r" } else { "\n" };
         let text = raw.replace("\r\n", "\n").replace('\r', "\n");
         let editable = text.replace('\n', ending) == raw && valid(&text, multiline);
-        Self { text, ending, editable, multiline }
+        Self { text, ending, editable, multiline, initial_state: Some(Default::default()) }
+    }
+
+    fn widget_id(&mut self, ctx: &egui::Context, name: &'static str) -> egui::Id {
+        let id = egui::Id::new(name);
+        // egui keys undo history by widget ID. Reuse the ID for focus, not the previous form's text.
+        if let Some(state) = self.initial_state.take() { state.store(ctx, id); }
+        id
     }
 
     fn show(&mut self, ui: &mut egui::Ui, name: &'static str) {
@@ -26,18 +34,20 @@ impl Field {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
             return;
         }
+        let id = self.widget_id(ui.ctx(), name);
         let widget = if self.multiline {
             egui::TextEdit::multiline(&mut self.text).desired_rows(5)
         } else {
             egui::TextEdit::singleline(&mut self.text)
         };
-        ui.add(widget.id(egui::Id::new(name)).desired_width(f32::INFINITY));
+        ui.add(widget.id(id).desired_width(f32::INFINITY));
     }
 
     fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
         ui.label(format!("Content · {}", code::language_label(language)));
         if self.editable {
-            super::code::editor(ui, &mut self.text, language);
+            let id = self.widget_id(ui.ctx(), "Content");
+            super::code::editor(ui, id, &mut self.text, language);
         } else {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
         }
@@ -101,12 +111,11 @@ impl Editor {
             use egui::text::{CCursor, CCursorRange};
             let id = egui::Id::new("Title");
             let end = CCursor::new(self.title.text.chars().count());
-            let mut state = egui::text_edit::TextEditState::default();
+            let state = self.title.initial_state.get_or_insert_default();
             state.cursor.set_char_range(Some(match focus {
                 InitialFocus::SelectAll => CCursorRange::two(CCursor::new(0), end),
                 _ => CCursorRange::one(end),
             }));
-            state.store(ui.ctx(), id);
             ui.memory_mut(|m| m.request_focus(id));
         }
         self.title.show(ui, "Title");
@@ -305,6 +314,31 @@ mod tests {
             let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| { resumed.show(ctx); });
         }
         assert_eq!(resumed.title.text, "Example!");
+    }
+
+    #[test]
+    fn content_undo_and_redo_stop_at_the_current_form() {
+        let ctx = egui::Context::default();
+        let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+        let frame = |form: &mut Editor, events: Vec<egui::Event>| {
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| { form.show(ctx); });
+        };
+        let key = |key| egui::Event::Key { key, modifiers: ctrl, physical_key: None, pressed: true, repeat: false };
+        for (id, body) in [(1, "first"), (2, "second")] {
+            let draft = Draft::Snippet(Some(id), snepit::model::Snippet { body: body.into(), ..Default::default() });
+            let mut form = Editor::new(draft, &Collection::default());
+            frame(&mut form, vec![]);
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("Content")));
+            frame(&mut form, vec![key(Key::Z)]);
+            assert_eq!(form.body.text, body, "opening a snippet must start a fresh undo stack");
+            frame(&mut form, vec![egui::Event::Text("!".into())]);
+            let edited = form.body.text.clone();
+            assert_ne!(edited, body);
+            frame(&mut form, vec![key(Key::Z)]);
+            assert_eq!(form.body.text, body);
+            frame(&mut form, vec![key(Key::Y)]);
+            assert_eq!(form.body.text, edited);
+        }
     }
 
     #[test]

@@ -144,7 +144,7 @@ fn toml_layout(ui: &egui::Ui, text: &str) -> LayoutJob {
     job
 }
 
-pub fn editor(ui: &mut egui::Ui, text: &mut String, language: &str) {
+pub fn editor(ui: &mut egui::Ui, id: egui::Id, text: &mut String, language: &str) {
     let mut layouter = |ui: &egui::Ui, text: &str, width: f32| {
         let mut job = layout(ui, text, language);
         job.wrap.max_width = width;
@@ -152,7 +152,7 @@ pub fn editor(ui: &mut egui::Ui, text: &mut String, language: &str) {
     };
     ui.add(
         egui::TextEdit::multiline(text)
-            .id(egui::Id::new("Content"))
+            .id(id)
             .code_editor()
             .lock_focus(false)
             .desired_rows(10)
