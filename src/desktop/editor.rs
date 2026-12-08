@@ -1,5 +1,7 @@
 mod context;
+mod find;
 pub use context::ContextEditor;
+use find::Find;
 
 use super::code;
 use eframe::egui::{self, Key};
@@ -47,10 +49,11 @@ impl Field {
         ui.add(widget.id(id).desired_width(f32::INFINITY));
     }
 
-    fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
+    fn show_content(&mut self, ui: &mut egui::Ui, language: &str, find: Option<&mut Find>) {
         if self.editable {
             let id = self.widget_id(ui.ctx(), "Content");
-            super::code::editor(ui, id, &mut self.text, language);
+            let out = code::editor(ui, id, &mut self.text, language);
+            if let Some(find) = find { find.mark(ui, out, &self.text); }
         } else {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
         }
@@ -77,6 +80,7 @@ pub struct Editor {
     notes: Field,
     tags: Field,
     language: Option<String>,
+    find: Option<Find>,
     language_search: String,
     searching: bool,
     expand_on_copy: bool,
@@ -102,7 +106,7 @@ impl Editor {
             body: Field::new(body, true), tags: Field::new(&tags, false),
             expand_on_copy: matches!(&draft, Draft::Snippet(_, s) if s.expand_on_copy),
             parent_path: draft.parent_path(data).map(|path| { let field = Field::new(&path, false); (path, field) }),
-            original: draft, language, language_search: String::new(), searching: false, focus_title: Some(InitialFocus::Cursor), rejected: false,
+            original: draft, language, find: None, language_search: String::new(), searching: false, focus_title: Some(InitialFocus::Cursor), rejected: false,
         }
     }
 
@@ -188,7 +192,10 @@ impl Editor {
         self.tags.show(ui, "Tags (comma-separated)");
         ui.horizontal(|ui| self.snippet_options(ui));
         let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
-        ui.label(format!("Content · {}", code::language_label(language)));
+        ui.label(format!("Content · {}", code::language_label(language))).on_hover_text("Find in content: Ctrl+F");
+        if let Some(find) = &mut self.find && find.bar(ui, &self.body.text) {
+            Find::close(&mut self.find, ui.ctx());
+        }
 
         // Reserve the Notes label and up to five rows before sizing Content.
         let row = ui.text_style_height(&egui::TextStyle::Body);
@@ -198,13 +205,16 @@ impl Editor {
         let area = |field| egui::ScrollArea::vertical().id_salt((field, id))
             .min_scrolled_height(0.0).auto_shrink([false, false]);
         area("snippet content").max_height(fields - notes_height)
-            .show(ui, |ui| self.body.show_content(ui, language));
+            .show(ui, |ui| self.body.show_content(ui, language, self.find.as_mut()));
         ui.label("Notes");
         area("snippet notes").show(ui, |ui| self.notes.input(ui, "Notes"));
     }
 
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Action> {
         let mut action = None;
+        if matches!(self.original, Draft::Snippet(..)) && self.body.editable && !ctx.memory(|m| m.any_popup_open()) {
+            Find::shortcuts(&mut self.find, ctx);
+        }
         let focus = ctx.memory(|m| m.focused());
         let multiline = ["Content", "Notes"].iter().any(|id| Some(egui::Id::new(*id)) == focus);
         let popup_open = ctx.memory(|m| m.any_popup_open());
