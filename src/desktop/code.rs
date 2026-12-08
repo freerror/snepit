@@ -155,7 +155,8 @@ pub fn editor(ui: &mut egui::Ui, id: egui::Id, text: &mut String, language: &str
             .id(id)
             .code_editor()
             .lock_focus(false)
-            .desired_rows(10)
+            .desired_rows(1)
+            .min_size(egui::vec2(0.0, ui.available_height()))
             .desired_width(f32::INFINITY)
             .layouter(&mut layouter),
     );

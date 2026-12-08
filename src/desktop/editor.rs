@@ -30,6 +30,10 @@ impl Field {
 
     fn show(&mut self, ui: &mut egui::Ui, name: &'static str) {
         ui.label(name);
+        self.input(ui, name);
+    }
+
+    fn input(&mut self, ui: &mut egui::Ui, name: &'static str) {
         if !self.editable {
             ui.weak("Read-only: stored line endings or control characters cannot be represented.");
             return;
@@ -44,7 +48,6 @@ impl Field {
     }
 
     fn show_content(&mut self, ui: &mut egui::Ui, language: &str) {
-        ui.label(format!("Content · {}", code::language_label(language)));
         if self.editable {
             let id = self.widget_id(ui.ctx(), "Content");
             super::code::editor(ui, id, &mut self.text, language);
@@ -180,6 +183,26 @@ impl Editor {
             .on_hover_text("Expand the snippet when copying. See Help → Snippet templates for examples.");
     }
 
+    fn snippet_fields(&mut self, ui: &mut egui::Ui, id: Option<snepit::model::Id>) {
+        self.show_title(ui);
+        self.tags.show(ui, "Tags (comma-separated)");
+        ui.horizontal(|ui| self.snippet_options(ui));
+        let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
+        ui.label(format!("Content · {}", code::language_label(language)));
+
+        // Reserve the Notes label and up to five rows before sizing Content.
+        let row = ui.text_style_height(&egui::TextStyle::Body);
+        let gap = ui.spacing().item_spacing.y;
+        let fields = (ui.available_height() - row - 2.0 * gap).max(0.0);
+        let notes_height = (fields / 3.0).min(5.0 * row + gap * 2.0);
+        let area = |field| egui::ScrollArea::vertical().id_salt((field, id))
+            .min_scrolled_height(0.0).auto_shrink([false, false]);
+        area("snippet content").max_height(fields - notes_height)
+            .show(ui, |ui| self.body.show_content(ui, language));
+        ui.label("Notes");
+        area("snippet notes").show(ui, |ui| self.notes.input(ui, "Notes"));
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Action> {
         let mut action = None;
         let focus = ctx.memory(|m| m.focused());
@@ -218,19 +241,17 @@ impl Editor {
             });
             if self.rejected { ui.label("Paste rejected: unsupported control character or multiline text in a single-line field."); }
             ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.show_title(ui);
-                if matches!(self.original, Draft::Snippet(..)) {
-                    self.tags.show(ui, "Tags (comma-separated)");
-                    ui.horizontal(|ui| self.snippet_options(ui));
-                    let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
-                    self.body.show_content(ui, language);
-                }
-                if let Some((_, field)) = &mut self.parent_path {
-                    field.show(ui, "Parent path (existing project; blank for root)");
-                }
-                self.notes.show(ui, "Notes");
-            });
+            if let Draft::Snippet(id, _) = self.original {
+                self.snippet_fields(ui, id);
+            } else {
+                egui::ScrollArea::vertical().id_salt("project editor").show(ui, |ui| {
+                    self.show_title(ui);
+                    if let Some((_, field)) = &mut self.parent_path {
+                        field.show(ui, "Parent path (existing project; blank for root)");
+                    }
+                    self.notes.show(ui, "Notes");
+                });
+            }
         });
         action
     }
@@ -248,6 +269,27 @@ mod tests {
         let tags = rect("Tags (comma-separated)");
         assert!(rect("Title").bottom() <= tags.top());
         assert!(tags.bottom() <= rect("Content").top());
+    }
+
+    #[test]
+    fn resizing_an_empty_snippet_gives_extra_height_to_content() {
+        let ctx = egui::Context::default();
+        let mut form = Editor::new(Draft::Snippet(None, Default::default()), &Collection::default());
+        let mut layout = |height| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(850.0, height))),
+                ..Default::default()
+            };
+            for _ in 0..2 { let _ = ctx.run(input.clone(), |ctx| { form.show(ctx); }); }
+            let rect = |name| ctx.read_response(egui::Id::new(name)).unwrap().interact_rect;
+            let notes = rect("Notes");
+            assert!(notes.height() > 20.0 && notes.bottom() <= height);
+            assert!(rect("Content").bottom() < notes.top());
+            rect("Content").height()
+        };
+        let small = layout(500.0);
+        let large = layout(800.0);
+        assert!(large > small + 250.0, "content height: {small} -> {large}");
     }
 
     #[test]

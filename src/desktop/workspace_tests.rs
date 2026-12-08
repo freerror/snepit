@@ -155,6 +155,50 @@ fn switching_large_projects_keeps_keyboard_jumps_visible() -> Result<()> {
 }
 
 #[test]
+fn scrolling_snippet_content_keeps_notes_and_list_in_place() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    vault.update(|c| {
+        for n in 0..40 {
+            c.add_snippet(Snippet {
+                title: format!("Row {n:02}"), body: "long line\n".repeat(200),
+                notes: "note\n".repeat(100), ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    let visible_row = |out: FullOutput| out.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.job.text.starts_with("Row ") && t.pos.x < 600.0 && s.clip_rect.contains(t.pos) =>
+            Some((t.galley.job.text.clone(), t.pos)),
+        _ => None,
+    }).unwrap();
+    let scroll = |pos| vec![Event::PointerMoved(pos), Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -7.0), modifiers: Modifiers::NONE,
+    }];
+    let first = visible_row(frame(&ctx, &mut app, vec![]));
+    for _ in 0..40 { frame(&ctx, &mut app, scroll(first.1)); }
+    let before = visible_row(frame(&ctx, &mut app, vec![]));
+    assert_ne!(first.0, before.0);
+
+    let id = app.selected.unwrap();
+    app.edit(Draft::Snippet(Some(id), app.vault.collection().snippets[&id].clone()));
+    frame(&ctx, &mut app, vec![]);
+    let field = |name| ctx.read_response(egui::Id::new(name)).unwrap();
+    let notes = field("Notes").interact_rect;
+    assert!(notes.height() > 20.0 && notes.bottom() <= 640.0);
+    let content = field("Content");
+    assert!(content.interact_rect.bottom() <= notes.top());
+    for _ in 0..8 { frame(&ctx, &mut app, scroll(content.interact_rect.center())); }
+    assert!(field("Content").rect.top() < content.rect.top());
+    assert_eq!(field("Notes").interact_rect, notes);
+
+    app.finish(Action::Park)?;
+    assert_eq!(visible_row(frame(&ctx, &mut app, vec![])), before);
+    Ok(())
+}
+
+#[test]
 fn bulk_delete_targets_only_visible_marks_after_filtering() -> Result<()> {
     use PointerButton::Primary;
     let (_temp, mut vault) = vault_fixture()?;

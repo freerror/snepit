@@ -47,6 +47,7 @@ impl<T> Pages<T> {
             );
         }
         egui::ScrollArea::vertical()
+            .id_salt("paged list")
             .animated(false)
             .show_viewport(ui, |ui, viewport| {
                 let origin = ui.cursor().top();
