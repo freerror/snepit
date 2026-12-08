@@ -48,7 +48,7 @@ rfd = { version = "0.18", optional = true, default-features = false, features = 
 rpassword = { version = "7", optional = true }
 rusqlite = { version = "0.43", default-features = false, features = ["libsqlite3-sys", "bundled-sqlcipher"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 similar = "2"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "yaml-load"], optional = true }
 # Syntect's bundled syntax set does not include TOML.
