@@ -221,10 +221,10 @@ impl Editor {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 self.show_title(ui);
                 if matches!(self.original, Draft::Snippet(..)) {
+                    self.tags.show(ui, "Tags (comma-separated)");
                     ui.horizontal(|ui| self.snippet_options(ui));
                     let language = code::effective_language(self.language.as_deref(), &self.title.text, self.tags.text.split(','));
                     self.body.show_content(ui, language);
-                    self.tags.show(ui, "Tags (comma-separated)");
                 }
                 if let Some((_, field)) = &mut self.parent_path {
                     field.show(ui, "Parent path (existing project; blank for root)");
@@ -239,6 +239,17 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snippet_tags_appear_between_title_and_content() {
+        let ctx = egui::Context::default();
+        let mut form = Editor::new(Draft::Snippet(None, Default::default()), &Collection::default());
+        let _ = ctx.run(Default::default(), |ctx| { form.show(ctx); });
+        let rect = |name: &str| ctx.read_response(egui::Id::new(name)).unwrap().rect;
+        let tags = rect("Tags (comma-separated)");
+        assert!(rect("Title").bottom() <= tags.top());
+        assert!(tags.bottom() <= rect("Content").top());
+    }
+
     #[test]
     fn snippet_options_survive_parking_and_saving_without_overwriting_language_tags() {
         use snepit::{model::{Collection, Snippet}, template::CopyMode};
