@@ -1,0 +1,22 @@
+# Dependency review for x86_64-pc-windows-gnu with only the desktop feature.
+# None of the four crates below is in the Linux server or default Linux TUI graph.
+# Recheck on parent upgrades with cargo tree --locked --no-default-features
+# --features desktop --target x86_64-pc-windows-gnu -e normal,build -i <crate>.
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# Only these maintenance notices are accepted, not other advisories for the same crates.
+ignore = [
+    { id = "RUSTSEC-2025-0141", reason = "Desktop: syntect 5.3.0 uses bincode 1.3.3 to load bundled syntax/theme dumps. Keep until syntect changes its dump format; do not load user-supplied dumps." },
+    { id = "RUSTSEC-2026-0192", reason = "Desktop: owned_ttf_parser 0.25.1 uses ttf-parser 0.25.1 via ab_glyph and epaint to render bundled fonts. Recheck the font stack when upgrading egui/eframe." },
+    { id = "RUSTSEC-2024-0320", reason = "Desktop: syntect 5.3.0 uses yaml-rust 0.4.5 to parse the embedded PowerShell syntax definition. Keep yaml-load until syntect migrates its parser or this definition ships precompiled." },
+]
+# paste 1.0.15 (RUSTSEC-2024-0436): metal 0.31.0 uses this proc macro via
+# wgpu-hal's Apple backend. It is locked but not built for Windows or the server.
+# No exception: revisit on wgpu upgrades or before shipping a Metal build.
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
