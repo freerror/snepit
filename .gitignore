@@ -1,3 +1,13 @@
 .worktrees/
 /target/
 .issues/
+
+# Local sync credentials, bare vaults, and vault backups are not source files.
+.env
+.env.*
+!.env.example
+snepit-sync.env
+*.git/
+*.git.zip
+vault.db
+snepit-history.db*

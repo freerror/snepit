@@ -143,7 +143,7 @@ fn rejects_nonlocal_cleartext_and_embedded_credentials() {
     let token = "X".repeat(32);
     for bad in [
         "http://example.org",
-        "https://user@example.org",
+        "https://user@[::1]",
         "https://example.org?token=credential",
     ] {
         assert!(Mirror::new(bad, &token).is_err());
