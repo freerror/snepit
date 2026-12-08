@@ -16,5 +16,9 @@ pub mod query;
 #[cfg(any(feature = "desktop", feature = "tui"))]
 pub mod revision_labels;
 mod store;
+#[cfg(any(feature = "server", feature = "sync-client"))]
+pub mod sync_wire;
+#[cfg(feature = "sync-client")]
+pub use store::sync::{SyncSession, SyncUpdate};
 pub mod template;
 pub use store::{HistoryJob, MergeConflict, MergeReview, PreparedHistory, RecoveredSnippets, Revision, SnippetRecovery, Vault};

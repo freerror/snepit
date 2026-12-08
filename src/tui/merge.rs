@@ -22,6 +22,7 @@ impl Merge {
             row: 0,
         }
     }
+    pub fn from_review(review: MergeReview) -> Self { Self { review: Some(review), ..Self::new() } }
     pub fn paste(&mut self, text: &str) -> Result<()> {
         if self.review.is_none() {
             self.path.paste(text)?;
@@ -68,7 +69,8 @@ impl Merge {
                 _ => {}
             }
         } else if key.code == K::Enter {
-            self.review = Some(app.vault.prepare_merge(Path::new(&self.path.value()))?);
+            let path = self.path.value();
+            self.review = Some(if path.is_empty() { app.vault.sync_review()? } else { app.vault.prepare_merge(Path::new(&path))? });
             app.notice.clear();
         } else {
             self.path.insert(key);
@@ -81,7 +83,7 @@ impl Merge {
             Layout::vertical([C::Length(3), C::Fill(1), C::Length(2)]).areas(area);
         let Some(plan) = &self.review else {
             draw_field(frame, &mut self.path, heading, true);
-            frame.render_widget(Paragraph::new("Choose a copy of this vault with the same passphrase. Enter: review · Esc: cancel" ).wrap(Wrap {trim: false}),body);
+            frame.render_widget(Paragraph::new("Choose a copy of this vault with the same passphrase, or leave blank to review the sync mirror. Enter: review · Esc: cancel" ).wrap(Wrap {trim: false}),body);
             return;
         };
         if let Some(c) = plan.current() {

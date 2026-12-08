@@ -7,8 +7,10 @@ default-run = "snepit"
 
 [features]
 default = ["tui"]
-desktop = ["dep:rfd", "dep:raw-window-handle", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_LibraryLoader", "dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
-tui = ["dep:known-folders", "dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword"]
+server = ["dep:axum", "dep:tokio-postgres", "dep:tokio", "dep:subtle"]
+sync-client = ["dep:backon", "dep:reqwest", "dep:tokio"]
+desktop = ["sync-client", "dep:rfd", "dep:raw-window-handle", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_LibraryLoader", "dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
+tui = ["sync-client", "dep:known-folders", "dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword"]
 
 [[bin]]
 name = "snepit"
@@ -19,7 +21,18 @@ name = "snepit-desktop"
 path = "src/desktop/main.rs"
 required-features = ["desktop"]
 
+[[bin]]
+name = "snepit-sync-server"
+path = "src/sync_server/main.rs"
+required-features = ["server"]
+
 [dependencies]
+axum = { version = "0.8", optional = true }
+backon = { version = "1", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"], optional = true }
+subtle = { version = "2", optional = true }
+tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"], optional = true }
+tokio-postgres = { version = "0.7", optional = true }
 anyhow = "1"
 # Vault templates are runtime input, not compile-time #[derive(Template)] sources.
 askama_parser = "0.16.1"

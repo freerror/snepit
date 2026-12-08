@@ -20,6 +20,7 @@ use snepit::{template::RenderPlan, Vault, model::{Draft, Id, Project, Snippet, p
 mod tests;
 
 pub struct Workspace {
+    sync: Option<snepit::SyncSession>,
     vault: Vault,
     merge: Option<snepit::MergeReview>,
     filter: Filter,
@@ -52,8 +53,11 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(vault: Vault) -> Self {
-        Self { #[cfg(windows)] type_request: None, vault, merge: None, browser: Browser::default(), snippet_pages: Default::default(), project_pages: Default::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
-            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, message: String::new(), history: History::default() }
+        let (sync, message) = match vault.start_sync() {
+            Ok(sync) => (sync, String::new()), Err(e) => (None, format!("Sync disabled: {e:#}")),
+        };
+        Self { #[cfg(windows)] type_request: None, sync, vault, merge: None, browser: Browser::default(), snippet_pages: Default::default(), project_pages: Default::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
+            pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, message, history: History::default() }
     }
 
     pub fn vault(&self) -> &Vault { &self.vault }
@@ -193,6 +197,10 @@ impl Workspace {
     }
 
     pub fn show(&mut self, ctx: &egui::Context) {
+        if self.sync.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            if self.can_start_action() { self.poll_mirror(); }
+        }
         self.workspace(ctx);
         self.widget_had_focus = ctx.wants_keyboard_input();
     }

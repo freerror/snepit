@@ -1,0 +1,199 @@
+use super::*;
+use crate::{
+    model::Snippet,
+    sync_wire::{Packet, encode},
+};
+
+struct Copies {
+    _dir: tempfile::TempDir,
+    a: Vault,
+    b: Vault,
+}
+impl Copies {
+    fn new() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a.git");
+        let other = dir.path().join("b.git");
+        let secret = Zeroizing::new("test only mirror passphrase".to_string());
+        let mut a = Vault::init(&path, secret.clone())?;
+        a.update(|c| {
+            c.add_snippet(Snippet {
+                title: "initial".into(),
+                ..Default::default()
+            });
+            Ok(())
+        })?;
+        git2::build::RepoBuilder::new()
+            .bare(true)
+            .branch("vault")
+            .clone(path.to_str().unwrap(), &other)?;
+        let b = Vault::open(&other, secret)?;
+        Ok(Self { _dir: dir, a, b })
+    }
+}
+fn change(v: &mut Vault, body: &str, title: Option<&str>) -> Result<Oid> {
+    v.update(|c| {
+        let item = c.snippets.get_mut(&1).unwrap();
+        item.body = body.into();
+        if let Some(title) = title {
+            item.title = title.into();
+        }
+        Ok(())
+    })?;
+    Ok(v.head.unwrap())
+}
+
+#[test]
+fn revision_transfer_rejects_tampering_and_exposes_no_snippet_text() -> Result<()> {
+    let Copies { mut a, b, _dir } = Copies::new()?;
+    let marker = "private specimen content";
+    let id = change(&mut a, marker, None)?;
+    let mut bytes = encode(&a.repo, id)?;
+    assert!(!bytes.windows(marker.len()).any(|w| w == marker.as_bytes()));
+    let packet = Packet::parse(&bytes, id)?;
+    assert_eq!(packet.parents, [b.head.unwrap()]);
+    packet.store(&b.repo)?;
+    assert_eq!(
+        read_snapshot(&b.repo, &b.secret, &b.repo.find_commit(id)?)?.collection,
+        *a.collection()
+    );
+    *bytes.last_mut().unwrap() ^= 1;
+    assert!(Packet::parse(&bytes, id).is_err());
+    assert!(Packet::parse(&bytes[..5], id).is_err());
+    Ok(())
+}
+
+#[test]
+fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()> {
+    let Copies { mut a, mut b, _dir } = Copies::new()?;
+    let local = change(&mut a, "my version", Some("my title"))?;
+    b.update(|c| {
+        c.scratch = "their scratch".into();
+        Ok(())
+    })?;
+    let remote = change(&mut b, "their version", None)?;
+    // The normal file-merge path authenticates and imports the incoming graph, without applying it.
+    a.prepare_merge(b.repo.path())?;
+    let plan = reconcile(&a.repo, &a.secret, local, Some(remote))?;
+    assert!(plan.conflict);
+    let remote_view =
+        read_snapshot(&a.repo, &a.secret, &a.repo.find_commit(plan.mirror)?)?.collection;
+    assert_eq!(remote_view.snippets[&1].title, "my title");
+    assert_eq!(remote_view.snippets[&1].body, "their version");
+    a.fast_forward(local, plan.local)?;
+    assert_eq!(a.collection().snippets[&1].body, "my version");
+    assert_eq!(a.collection().scratch, "their scratch");
+    assert_eq!(
+        plan,
+        reconcile(&a.repo, &a.secret, plan.local, Some(plan.mirror))?
+    );
+    // Reverting a previously agreed field must reach the mirror, not be
+    // silently undone by comparing again with the pre-conflict base.
+    a.update(|c| {
+        c.scratch.clear();
+        Ok(())
+    })?;
+    let before = a.head.unwrap();
+    let plan = reconcile(&a.repo, &a.secret, before, Some(plan.mirror))?;
+    assert!(plan.conflict);
+    let snapshot = read_snapshot(&a.repo, &a.secret, &a.repo.find_commit(plan.mirror)?)?;
+    assert!(snapshot.collection.scratch.is_empty());
+    a.fast_forward(before, plan.local)?;
+    a.repo.reference(TRACK, plan.mirror, true, "test")?;
+    let mut review = a.sync_review()?;
+    assert_eq!(review.remaining(), 1);
+    review.choose(false);
+    a.apply_merge(&review)?;
+    assert!(a.repo.graph_descendant_of(a.head.unwrap(), plan.mirror)?);
+    assert_eq!(a.collection().snippets[&1].body, "my version");
+    Ok(())
+}
+
+#[test]
+fn rejects_nonlocal_cleartext_and_embedded_credentials() {
+    let token = "X".repeat(32);
+    for bad in [
+        "http://example.org",
+        "https://user@example.org",
+        "https://example.org?token=credential",
+    ] {
+        assert!(Mirror::new(bad, &token).is_err());
+    }
+}
+
+// Run against a disposable, empty snepit-sync-server backed by PostgreSQL.
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "requires SNEPIT_TEST_SYNC_URL and SNEPIT_TEST_SYNC_TOKEN for an empty test mirror"]
+async fn live_mirror_race_offline_replay_and_review() -> Result<()> {
+    let url = env::var("SNEPIT_TEST_SYNC_URL")?;
+    let token = env::var("SNEPIT_TEST_SYNC_TOKEN")?;
+    let mirror = Mirror::new(&url, &token)?;
+    assert!(Mirror::new(&url, &"!".repeat(32))?.head().await.is_err());
+    ensure!(mirror.head().await?.is_none(), "Use an empty test mirror");
+    let Copies { mut a, mut b, _dir } = Copies::new()?;
+    let base = a.head.unwrap();
+    cycle(&a.repo, &a.secret, &mirror, &mut None).await?;
+    // Each client saves without a connection; their local branches are the persistent outboxes.
+    let a_head = change(&mut a, "from A", None)?;
+    b.update(|c| {
+        c.scratch = "from B".into();
+        Ok(())
+    })?;
+    let b_head = b.head.unwrap();
+    mirror.upload(&a.repo, a_head, Some(base)).await?;
+    mirror.upload(&b.repo, b_head, Some(base)).await?;
+    let (first, second) = tokio::join!(
+        mirror.advance(Some(base), a_head),
+        mirror.advance(Some(base), b_head)
+    );
+    assert_ne!(
+        first.is_ok(),
+        second.is_ok(),
+        "exactly one stale-base publisher wins"
+    );
+    let (winner, loser) = if first.is_ok() {
+        (&mut a, &mut b)
+    } else {
+        (&mut b, &mut a)
+    };
+    assert!(
+        mirror.advance(winner.head, base).await.is_err(),
+        "no rollback even with current CAS token"
+    );
+    sync_once(loser, &mirror).await?;
+    sync_once(winner, &mirror).await?;
+    assert_eq!(winner.head, loser.head);
+    assert_eq!(winner.collection().snippets[&1].body, "from A");
+    assert_eq!(winner.collection().scratch, "from B");
+    change(winner, "overlapping A", Some("new title"))?;
+    change(loser, "overlapping B", None)?;
+    sync_once(winner, &mirror).await?;
+    let mut review = sync_once(loser, &mirror)
+        .await?
+        .context("Expected explicit conflict review")?;
+    assert_eq!(loser.collection().snippets[&1].title, "new title");
+    assert_eq!(loser.collection().snippets[&1].body, "overlapping B");
+    review.choose(false);
+    loser.apply_merge(&review)?;
+    sync_once(loser, &mirror).await?;
+    sync_once(winner, &mirror).await?;
+    assert_eq!(winner.head, loser.head);
+    assert_eq!(winner.collection().snippets[&1].body, "overlapping B");
+    Ok(())
+}
+async fn sync_once(vault: &mut Vault, mirror: &Mirror) -> Result<Option<MergeReview>> {
+    let state = cycle(&vault.repo, &vault.secret, mirror, &mut None)
+        .await?
+        .unwrap();
+    let (tx, rx) = watch::channel(State::Idle);
+    tx.send_replace(state);
+    let mut session = SyncSession {
+        rx,
+        stop: None,
+        worker: None,
+    };
+    match session.poll(vault)? {
+        Some(SyncUpdate::Review(review)) => Ok(Some(review)),
+        _ => Ok(None),
+    }
+}

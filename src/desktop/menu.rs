@@ -5,6 +5,7 @@ use super::workspace::Workspace;
 
 pub enum FileAction {
     Merge,
+    ReviewMirror,
     RecoverSnippet,
 }
 
@@ -130,6 +131,10 @@ impl Menu {
             }
             if ui.add_enabled(ready, Button::new("Merge from vault…")).clicked() {
                 self.file_action = Some(FileAction::Merge);
+                ui.close_menu();
+            }
+            if workspace.as_deref().is_some_and(Workspace::mirror_enabled) && ui.add_enabled(ready, Button::new("Review sync mirror…")).clicked() {
+                self.file_action = Some(FileAction::ReviewMirror);
                 ui.close_menu();
             }
             if ui.add_enabled(ready, Button::new("Recover deleted snippet…").shortcut_text("Shift+R")).clicked() {

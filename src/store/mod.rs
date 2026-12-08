@@ -15,6 +15,8 @@ pub use projects::RecoveredSnippets;
 #[cfg(all(test, target_os = "linux"))]
 mod regressions;
 mod sql;
+#[cfg(feature = "sync-client")]
+pub(crate) mod sync;
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests;
 mod undo;

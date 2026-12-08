@@ -2,6 +2,30 @@ use super::Workspace;
 use eframe::egui;
 
 impl Workspace {
+    pub fn mirror_enabled(&self) -> bool { self.sync.is_some() }
+
+    pub fn review_mirror(&mut self) {
+        match self.vault.sync_review() {
+            Ok(review) => self.merge = Some(review),
+            Err(e) => self.message = format!("Cannot review mirror: {e:#}"),
+        }
+    }
+
+    pub(super) fn poll_mirror(&mut self) {
+        let Some(session) = &mut self.sync else { return; };
+        match session.poll(&mut self.vault) {
+            Ok(Some(update)) => {
+                if let snepit::SyncUpdate::Review(review) = update { self.merge = Some(review); }
+                let count = self.vault.collection().contexts.len();
+                self.filter.context = self.filter.context.filter(|&i| i < count);
+                if matches!(self.nav, super::Nav::Context(Some(i)) if i >= count) { self.nav = super::Nav::Context(None); }
+                self.project_changed(if self.merge.is_some() { "Mirror changes need review." } else { "Vault synced." });
+            }
+            Ok(None) => {},
+            Err(e) => self.message = format!("{e:#}"),
+        }
+    }
+
     pub fn start_merge(&mut self, frame: &eframe::Frame) {
         let Some(path) = rfd::FileDialog::new()
             .set_parent(frame)

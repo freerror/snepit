@@ -12,7 +12,10 @@ mod tui;
     about = "An offline terminal snippet vault",
     after_help = "First run: snepit init, then snepit. Use ? for keyboard help in the app.\n\
                   To back up your history, copy the entire vault directory with snepit closed.\n\
-                  A lost passphrase cannot be recovered."
+                  A lost passphrase cannot be recovered.\n\
+                  Optional mirror (desktop and terminal): start instances from copies of the same vault.\n\
+                  Set SNEPIT_SYNC_VAULT to the local vault path, SNEPIT_SYNC_URL to the HTTPS service URL,\n\
+                  and SNEPIT_SYNC_TOKEN to its bearer token. Unset SNEPIT_SYNC_VAULT to work local-only."
 )]
 struct Cli {
     /// Override the default vault (%LOCALAPPDATA%\Snepit\vault.git on Windows; $XDG_DATA_HOME/snepit/vault.git on Unix).

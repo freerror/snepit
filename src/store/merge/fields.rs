@@ -100,7 +100,32 @@ impl Fields {
         Ok(fields)
     }
 
-    fn whole_vault(&mut self, reason: &str) {
+    /// The new common ancestor for a partial sync contains only agreed changes.
+    /// Keep disputed fields at their previous base values on this ancestor, never
+    /// either side's choice. This makes later edits/reverts to agreed fields visible.
+    #[cfg(feature = "sync-client")]
+    pub(super) fn agreed(mut self, base: &Collection) -> Result<Collection> {
+        let original = encode(base)?;
+        for conflict in &self.conflicts {
+            let Some((key, parents)) = conflict.path.split_last() else {
+                return Ok(base.clone());
+            };
+            let mut dst = &mut self.candidate;
+            let mut src = &original;
+            for parent in parents {
+                dst = &mut dst[parent];
+                src = &src[parent];
+            }
+            if let Some(old) = src.get(key) {
+                dst[key] = old.clone();
+            } else {
+                dst.as_object_mut().unwrap().remove(key);
+            }
+        }
+        self.collection()
+    }
+
+    pub(super) fn whole_vault(&mut self, reason: &str) {
         self.conflicts = vec![conflict(
             &[],
             reason.into(),

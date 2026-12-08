@@ -4,8 +4,33 @@ mod fields_tests;
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests;
 use super::{BLOB, BRANCH, Vault, branch_tip, read_snapshot, sql};
+#[cfg(feature = "sync-client")]
+use crate::model::Collection;
 use anyhow::{Context, Result, ensure};
 use fields::Fields;
+
+#[cfg(feature = "sync-client")]
+pub(super) fn agreed(base: &Collection, a: &Collection, b: &Collection) -> Result<Collection> {
+    let mut fields = Fields::new(base, a, b)?;
+    fields.check_structure();
+    fields.agreed(base)
+}
+
+#[cfg(feature = "sync-client")]
+pub(super) fn compatible(
+    base: &Collection,
+    keep: &Collection,
+    other: &Collection,
+) -> Result<(Collection, bool)> {
+    let mut fields = Fields::new(base, keep, other)?;
+    fields.check_structure();
+    let conflict = fields.remaining() != 0;
+    while fields.remaining() != 0 {
+        fields.choose(false);
+        fields.check_structure();
+    }
+    Ok((fields.collection()?, conflict))
+}
 pub use fields::MergeConflict;
 use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
@@ -26,12 +51,18 @@ enum Mode {
 
 /// A review is pinned to both tips. No choices change either branch before Apply.
 pub struct MergeReview {
-    source: PathBuf,
+    source: Source,
     local: Oid,
     incoming: Oid,
     mode: Mode,
     resumed: bool,
     choices: Vec<(String, bool)>,
+}
+
+enum Source {
+    Vault(PathBuf),
+    #[cfg(feature = "sync-client")]
+    Tracking,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,27 +119,52 @@ impl Vault {
             branch_tip(&self.repo)? == Some(local),
             "Local vault changed; reopen it before merging"
         );
+        if local != incoming
+            && !(self.repo.find_commit(incoming).is_ok()
+                && self.repo.graph_descendant_of(local, incoming)?)
+        {
+            self.import_history(&remote, incoming, local)?;
+        }
+        self.review(Source::Vault(source), local, incoming)
+    }
+
+    #[cfg(feature = "sync-client")]
+    pub fn sync_review(&self) -> Result<MergeReview> {
+        let incoming = self
+            .repo
+            .refname_to_id(super::sync::TRACK)
+            .context("No authenticated mirror revision yet")?;
+        self.review(
+            Source::Tracking,
+            self.head.context("Empty vault")?,
+            incoming,
+        )
+    }
+
+    fn review(&self, source: Source, local: Oid, incoming: Oid) -> Result<MergeReview> {
         let mode = if local == incoming
             || (self.repo.find_commit(incoming).is_ok()
                 && self.repo.graph_descendant_of(local, incoming)?)
         {
             Mode::Current
         } else {
-            self.import_history(&remote, incoming, local)?;
             if self.repo.graph_descendant_of(incoming, local)? {
                 Mode::FastForward
             } else {
                 let bases = self.repo.merge_bases(local, incoming)?;
-                ensure!(
-                    bases.len() == 1,
-                    "Multiple common merge bases; cannot safely choose one"
-                );
-                let base =
-                    read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(bases[0])?)?;
+                ensure!(!bases.is_empty(), "No common vault history");
                 let other =
                     read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(incoming)?)?;
-                let mut fields =
-                    Fields::new(&base.collection, self.collection(), &other.collection)?;
+                let mut fields = if bases.len() == 1 {
+                    let base =
+                        read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(bases[0])?)?;
+                    Fields::new(&base.collection, self.collection(), &other.collection)?
+                } else {
+                    let mut fields =
+                        Fields::new(self.collection(), self.collection(), &other.collection)?;
+                    fields.whole_vault("Multiple common merge bases; choose one complete state");
+                    fields
+                };
                 fields.check_structure();
                 Mode::Diverged(Box::new(fields))
             }
@@ -184,6 +240,22 @@ impl Vault {
         Ok(())
     }
 
+    pub(super) fn fast_forward(&mut self, local: Oid, next: Oid) -> Result<()> {
+        ensure!(
+            self.head == Some(local) && self.repo.graph_descendant_of(next, local)?,
+            "Not a fast-forward"
+        );
+        let snapshot = read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(next)?)?;
+        snapshot.collection.validate()?;
+        self.repo
+            .reference_matching(BRANCH, next, true, local, "Fast-forward vault")?;
+        self.head = Some(next);
+        self.snapshot = snapshot;
+        self.index.take();
+        self.session = Default::default();
+        Ok(())
+    }
+
     pub fn cancel_merge(&self, review: &MergeReview) -> Result<()> {
         if review.resumed {
             fs::remove_file(self.repo.path().join(DEFERRED))?;
@@ -214,32 +286,22 @@ impl Vault {
             Some(review.local) == self.head && self.head == branch_tip(&self.repo)?,
             "Local vault changed; start review again"
         );
-        let remote = Repository::open_bare(&review.source)?;
+        let (remote, reference) = match &review.source {
+            Source::Vault(path) => (Repository::open_bare(path)?, BRANCH),
+            #[cfg(feature = "sync-client")]
+            Source::Tracking => (Repository::open_bare(self.repo.path())?, super::sync::TRACK),
+        };
         // Hold the source ref stable across the destination's compare-and-swap. Never update it.
         let mut guard = remote.transaction()?;
-        guard.lock_ref(BRANCH).context("Source vault is busy")?;
+        guard.lock_ref(reference).context("Source vault is busy")?;
         ensure!(
-            branch_tip(&remote)? == Some(review.incoming),
+            remote.refname_to_id(reference)? == review.incoming,
             "Source vault changed; start review again"
         );
         match &review.mode {
             Mode::Current => return Ok(()),
             Mode::FastForward => {
-                let next = read_snapshot(
-                    &self.repo,
-                    &self.secret,
-                    &self.repo.find_commit(review.incoming)?,
-                )?;
-                self.repo.reference_matching(
-                    BRANCH,
-                    review.incoming,
-                    true,
-                    review.local,
-                    "Fast-forward vault",
-                )?;
-                self.head = Some(review.incoming);
-                self.snapshot = next;
-                self.index.take();
+                self.fast_forward(review.local, review.incoming)?;
             }
             Mode::Diverged(fields) => {
                 self.save_with_parent(fields.collection()?, None, Some(review.incoming))?;
