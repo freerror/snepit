@@ -28,7 +28,8 @@ required-features = ["server"]
 
 [dependencies]
 axum = { version = "0.8", optional = true }
-backon = { version = "1", optional = true }
+# Tokio sleeps in the sync worker; Backon only calculates randomly jittered delays.
+backon = { version = "1", default-features = false, features = ["std"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"], optional = true }
 subtle = { version = "2", optional = true }
 tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"], optional = true }

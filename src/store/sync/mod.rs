@@ -58,14 +58,11 @@ impl Vault {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let worker = thread::Builder::new().name("vault-mirror".into()).spawn(move || {
-            runtime.block_on(async {
-                tokio::select! {
-                    _ = stopped => (),
-                    result = run(&path, &secret, &mirror, &tx) => if let Err(e) = result { tx.send_replace(State::Error(e.to_string())); },
-                }
-            });
-        })?;
+        let worker = thread::Builder::new()
+            .name("vault-mirror".into())
+            .spawn(move || {
+                runtime.block_on(run_until_stopped(&path, &secret, &mirror, &tx, stopped))
+            })?;
         Ok(Some(SyncSession {
             rx,
             stop: Some(stop),
@@ -95,13 +92,30 @@ impl SyncSession {
         }
     }
 }
-async fn run(path: &Path, secret: &str, mirror: &Mirror, tx: &watch::Sender<State>) -> Result<()> {
-    let repo = Repository::open_bare(path)?;
-    let backoff = ExponentialBuilder::default()
+async fn run_until_stopped(
+    path: &Path,
+    secret: &str,
+    mirror: &Mirror,
+    tx: &watch::Sender<State>,
+    stopped: oneshot::Receiver<()>,
+) {
+    tokio::select! {
+        _ = stopped => (),
+        result = run(path, secret, mirror, tx) => if let Err(e) = result { tx.send_replace(State::Error(e.to_string())); },
+    }
+}
+
+fn retry_backoff() -> ExponentialBuilder {
+    ExponentialBuilder::default()
         .with_jitter()
         .with_min_delay(Duration::from_secs(2))
         .with_max_delay(Duration::from_secs(60))
-        .without_max_times();
+        .without_max_times()
+}
+
+async fn run(path: &Path, secret: &str, mirror: &Mirror, tx: &watch::Sender<State>) -> Result<()> {
+    let repo = Repository::open_bare(path)?;
+    let backoff = retry_backoff();
     let mut delays = backoff.build();
     let mut last = None;
     loop {

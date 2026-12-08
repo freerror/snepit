@@ -4,6 +4,35 @@ use crate::{
     sync_wire::{Packet, encode},
 };
 
+#[test]
+fn retry_delays_grow_with_jitter_then_keep_retrying_at_the_capped_base() {
+    let mut delays = retry_backoff().with_jitter_seed(17).build();
+    for seconds in [2, 4, 8, 16, 32, 60, 60, 60] {
+        let base = Duration::from_secs(seconds);
+        let delay = delays.next().expect("retry budget is unlimited");
+        assert!(delay > base && delay < base * 2, "{delay:?} for {base:?}");
+    }
+}
+
+#[tokio::test]
+async fn stopping_worker_interrupts_pending_retry() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    Repository::init_bare(dir.path())?; // No vault revision: the first cycle fails without I/O to the mirror.
+    let mirror = Mirror::new("http://127.0.0.1", &"x".repeat(32))?;
+    let (tx, mut rx) = watch::channel(State::Idle);
+    let (stop, stopped) = oneshot::channel();
+    let worker = run_until_stopped(dir.path(), "unused", &mirror, &tx, stopped);
+    tokio::pin!(worker);
+    tokio::select! {
+        () = &mut worker => panic!("worker exited before retry"),
+        result = rx.changed() => result?,
+    }
+    assert!(matches!(&*rx.borrow(), State::Error(e) if e.contains("Vault has no revisions")));
+    drop(stop); // SyncSession::drop closes this channel before joining the worker.
+    tokio::time::timeout(Duration::from_secs(1), worker).await?;
+    Ok(())
+}
+
 struct Copies {
     _dir: tempfile::TempDir,
     a: Vault,
