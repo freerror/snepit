@@ -11,3 +11,4 @@ snepit-sync.env
 *.git.zip
 vault.db
 snepit-history.db*
+.zed/
