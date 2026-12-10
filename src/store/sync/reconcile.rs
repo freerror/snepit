@@ -43,16 +43,20 @@ fn same(tip: Oid) -> Plan {
 fn diverged(repo: &Repository, secret: &str, local: Oid, remote: Oid) -> Result<Plan> {
     let bases = repo.merge_bases(local, remote)?;
     ensure!(!bases.is_empty(), "No common vault history");
+    let pending = Plan {
+        local,
+        mirror: remote,
+        conflict: true,
+    };
     if bases.len() > 1 {
-        return Ok(Plan {
-            local,
-            mirror: remote,
-            conflict: true,
-        });
+        return Ok(pending);
     }
     let load =
         |id| -> Result<_> { Ok(read_snapshot(repo, secret, &repo.find_commit(id)?)?.collection) };
     let (base, ours, theirs) = (load(bases[0])?, load(local)?, load(remote)?);
+    if base.needs_allocation_choice(&ours, &theirs) {
+        return Ok(pending);
+    }
     let (combined, conflict) = compatible(&base, &theirs, &ours)?;
     if !conflict {
         return Ok(same(revision(
@@ -63,14 +67,17 @@ fn diverged(repo: &Repository, secret: &str, local: Oid, remote: Oid) -> Result<
             combined,
         )?));
     }
+    // An anchor with a higher next_id would make disputed new IDs look shared on
+    // the next sync, even if a later template now refers to different snippets.
+    if ours.snippets.iter().any(|(id, item)| {
+        !base.previously_allocated(*id)
+            && theirs.snippets.get(id).is_some_and(|other| other != item)
+    }) {
+        return Ok(pending);
+    }
     // Never acknowledge the conflicting parent as merged. Each side can still advance
     // independent changes while retaining its own version of unresolved fields.
     let (partial, _) = compatible(&base, &ours, &theirs)?;
-    let pending = Plan {
-        local,
-        mirror: remote,
-        conflict: true,
-    };
     if partial == ours && combined == theirs {
         return Ok(pending);
     }

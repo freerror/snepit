@@ -265,6 +265,19 @@ impl Collection {
         Ok((projects, snippets))
     }
 
+    /// Independently allocated IDs can only merge individually when both sides still
+    /// hold every overlapping ID as a leaf snippet and nothing can reference it.
+    pub(crate) fn needs_allocation_choice(&self, local: &Self, incoming: &Self) -> bool {
+        let first = self.next_id;
+        let end = local.next_id.min(incoming.next_id);
+        first < end
+            && [local, incoming].into_iter().any(|side| {
+                side.draft.is_some()
+                    || side.snippets.range(first..end).count() as u64 != end - first
+                    || side.snippets.values().any(|s| s.expand_on_copy)
+            })
+    }
+
     pub(crate) fn previously_allocated(&self, id: Id) -> bool {
         id < self.next_id
     }

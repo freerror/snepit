@@ -84,7 +84,7 @@ impl Vault {
             _lock: lock,
         };
         before_first_save()?;
-        vault.save(Collection::default(), None)?;
+        vault.save(Collection::default(), None, None)?;
         #[cfg(windows)]
         {
             // Windows cannot move a directory containing an exclusively open file.
@@ -195,16 +195,13 @@ impl Vault {
         self.save_edit(next, Some(revision.snippet))
     }
 
-    fn save(&mut self, collection: Collection, restored: Option<Id>) -> Result<()> {
-        self.save_with_parent(collection, restored, None)
-    }
-
-    fn save_with_parent(
+    /// Publish the new snapshot, returning the previous collection for session undo.
+    fn save(
         &mut self,
         mut collection: Collection,
         restored: Option<Id>,
         merged: Option<Oid>,
-    ) -> Result<()> {
+    ) -> Result<Collection> {
         collection.validate()?;
         let signer = Signature::now("snepit", "vault@localhost")?;
         let activity = changes(self.collection(), &collection, restored);
@@ -232,13 +229,13 @@ impl Vault {
         tx.set_target(BRANCH, id, Some(&signer), "Save vault revision")?;
         tx.commit()?;
         self.head = Some(id);
-        self.snapshot = next;
+        let previous = std::mem::replace(&mut self.snapshot, next);
         if let Some(index) = self.index.get_mut()
             && index.append(id, signer.when().seconds(), &self.snapshot)
         {
             index.cache(&self.repo, &self.secret);
         }
-        Ok(())
+        Ok(previous.collection)
     }
 }
 

@@ -139,6 +139,43 @@ fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()>
 }
 
 #[test]
+fn partial_sync_cannot_hide_an_id_collision_from_a_later_template() -> Result<()> {
+    let Copies { mut a, mut b, _dir } = Copies::new()?;
+    for (vault, body, scratch) in [(&mut a, "local", ""), (&mut b, "incoming", "independent")] {
+        vault.update(|c| {
+            c.scratch = scratch.into();
+            c.add_snippet(Snippet {
+                title: "leaf".into(),
+                body: body.into(),
+                ..Default::default()
+            });
+            Ok(())
+        })?;
+    }
+    a.prepare_merge(b.repo.path())?;
+    let assert_pending = |a: &Vault| -> Result<()> {
+        let (local, mirror) = (a.head.unwrap(), b.head.unwrap());
+        assert_eq!(
+            reconcile(&a.repo, &a.secret, local, Some(mirror))?,
+            Plan {
+                local,
+                mirror,
+                conflict: true
+            }
+        );
+        Ok(())
+    };
+    assert_pending(&a)?;
+    a.update(|c| {
+        let s = c.snippets.get_mut(&1).unwrap();
+        s.body = r#"{% include "2" %}"#.into();
+        s.expand_on_copy = true;
+        Ok(())
+    })?;
+    assert_pending(&a)
+}
+
+#[test]
 fn rejects_nonlocal_cleartext_and_embedded_credentials() {
     let token = "X".repeat(32);
     for bad in [

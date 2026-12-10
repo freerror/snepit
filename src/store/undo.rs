@@ -13,9 +13,9 @@ pub(super) struct SessionHistory {
 
 impl Vault {
     pub(super) fn save_edit(&mut self, next: Collection, restored: Option<Id>) -> Result<()> {
-        let before = (!self.collection().same_items(&next)).then(|| self.collection().clone());
-        self.save(next, restored)?;
-        if let Some(before) = before {
+        let items_changed = !self.collection().same_items(&next);
+        let before = self.save(next, restored, None)?;
+        if items_changed {
             if self.session.undo.len() == UNDO_LIMIT {
                 self.session.undo.pop_front();
             }
@@ -59,8 +59,7 @@ impl Vault {
             .cloned()
             .context("No changes in this session to undo or redo")?;
         let next = current.with_current_workspace(checkpoint);
-        let previous = current.clone();
-        self.save(next, None)?;
+        let previous = self.save(next, None, None)?;
         let SessionHistory { undo, redo: undone } = &mut self.session;
         let (from, to) = if redo { (undone, undo) } else { (undo, undone) };
         from.pop_back();

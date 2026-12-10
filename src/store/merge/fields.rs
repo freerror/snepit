@@ -2,22 +2,24 @@ use crate::model::Collection;
 use anyhow::{Result, ensure};
 use serde_json::{Map, Value};
 use similar::TextDiff;
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::OnceLock,
+};
 
 pub struct MergeConflict {
     pub label: String,
     pub diff: String,
-    path: Vec<String>,
-    incoming: Option<Value>,
 }
 
 pub(super) struct Fields {
-    order: Vec<String>,
+    order: [Vec<String>; 2],
     local: Value,
     incoming: Value,
     candidate: Value,
-    conflicts: Vec<MergeConflict>,
-    cursor: usize,
+    conflicts: VecDeque<(Vec<String>, String)>,
+    displayed: OnceLock<MergeConflict>,
+    next_id: u64,
 }
 
 // Contexts are stored in display order, but a change to one named context is independent
@@ -38,64 +40,43 @@ fn encode(c: &Collection) -> Result<Value> {
 
 impl Fields {
     pub(super) fn new(
-        base: &Collection,
+        base: Option<&Collection>,
         local: &Collection,
         incoming: &Collection,
     ) -> Result<Self> {
-        let order = local
-            .contexts
-            .iter()
-            .chain(&incoming.contexts)
-            .map(|c| c.name.trim().to_lowercase())
-            .collect();
-        let standalone =
-            |c: &Collection| c.draft.is_none() && c.snippets.values().all(|s| !s.expand_on_copy);
-        let no_references = standalone(local) && standalone(incoming);
-        let base = encode(base)?;
-        let local = encode(local)?;
-        let incoming = encode(incoming)?;
-        let mut conflicts = Vec::new();
-        let candidate = merge(
-            &mut Vec::new(),
-            Some(&base),
-            Some(&local),
-            Some(&incoming),
-            &mut conflicts,
-        )
-        .unwrap();
+        let order = [local, incoming].map(|side| {
+            side.contexts
+                .iter()
+                .map(|c| c.name.trim().to_lowercase())
+                .collect()
+        });
+        let (ours, theirs) = (encode(local)?, encode(incoming)?);
         let mut fields = Self {
             order,
-            local,
-            incoming,
-            candidate,
-            conflicts,
-            cursor: 0,
-        };
-        // IDs appear in project links, recovery history and template source. Combining
-        // independently allocated IDs could silently redirect references, even if the
-        // colliding objects have since been deleted. Never invent an ID mapping.
-        let first = base["next_id"].as_u64().unwrap();
-        let end = fields.local["next_id"]
-            .as_u64()
-            .unwrap()
-            .min(fields.incoming["next_id"].as_u64().unwrap());
-        // Independent leaf snippets can be reviewed individually; neither side's other
-        // records refer to them. Don't iterate over a possibly sparse numeric ID range.
-        let leaves = |v: &Value| {
-            v["snippets"]
-                .as_object()
+            next_id: ours["next_id"]
+                .as_u64()
                 .unwrap()
-                .keys()
-                .filter_map(|k| k.parse::<u64>().ok())
-                .filter(|id| (first..end).contains(id))
-                .count() as u64
+                .max(theirs["next_id"].as_u64().unwrap()),
+            local: ours,
+            incoming: theirs,
+            candidate: Value::Null,
+            conflicts: VecDeque::new(),
+            displayed: OnceLock::new(),
         };
-        if end > first
-            && !(no_references
-                && leaves(&fields.local) == end - first
-                && leaves(&fields.incoming) == end - first)
-        {
-            fields.whole_vault("Both copies allocated overlapping item IDs; choose one complete state to preserve references");
+        match base {
+            None => fields.whole_vault("Multiple common merge bases; choose one complete state"),
+            Some(base) if base.needs_allocation_choice(local, incoming) => fields.whole_vault(
+                "Both copies allocated overlapping item IDs; choose one complete state to preserve references",
+            ),
+            Some(base) => {
+                fields.candidate = merge(
+                    &mut Vec::new(),
+                    Some(&encode(base)?),
+                    Some(&fields.local),
+                    Some(&fields.incoming),
+                    &mut fields.conflicts,
+                ).unwrap();
+            }
         }
         Ok(fields)
     }
@@ -105,92 +86,65 @@ impl Fields {
     /// either side's choice. This makes later edits/reverts to agreed fields visible.
     #[cfg(feature = "sync-client")]
     pub(super) fn agreed(mut self, base: &Collection) -> Result<Collection> {
-        let original = encode(base)?;
-        for conflict in &self.conflicts {
-            let Some((key, parents)) = conflict.path.split_last() else {
-                return Ok(base.clone());
-            };
-            let mut dst = &mut self.candidate;
-            let mut src = &original;
-            for parent in parents {
-                dst = &mut dst[parent];
-                src = &src[parent];
-            }
-            if let Some(old) = src.get(key) {
-                dst[key] = old.clone();
-            } else {
-                dst.as_object_mut().unwrap().remove(key);
-            }
+        if self
+            .conflicts
+            .front()
+            .is_some_and(|(path, _)| path.is_empty())
+        {
+            return Ok(base.clone());
         }
-        self.collection()
+        let original = encode(base)?;
+        for (path, _) in &self.conflicts {
+            copy_field(&mut self.candidate, &original, path);
+        }
+        decode(self.candidate, &self.order, self.next_id)
     }
 
-    pub(super) fn whole_vault(&mut self, reason: &str) {
-        self.conflicts = vec![conflict(
-            &[],
-            reason.into(),
-            Some(&self.local),
-            Some(&self.incoming),
-        )];
-        self.candidate = self.local.clone();
-        self.cursor = 0;
+    /// The candidate already keeps the local value at each conflict. If that
+    /// combination is invalid, sync must keep the entire local state instead.
+    #[cfg(feature = "sync-client")]
+    pub(super) fn keeping_local(self) -> Result<(Collection, bool)> {
+        match decode(self.candidate, &self.order, self.next_id) {
+            Ok(c) => Ok((c, !self.conflicts.is_empty())),
+            Err(_) => Ok((decode(self.local, &self.order, self.next_id)?, true)),
+        }
+    }
+
+    fn whole_vault(&mut self, reason: &str) {
+        self.conflicts = VecDeque::from([(Vec::new(), reason.into())]);
+        self.displayed.take();
+        self.candidate.clone_from(&self.local);
     }
 
     pub(super) fn remaining(&self) -> usize {
-        self.conflicts.len() - self.cursor
+        self.conflicts.len()
     }
     pub(super) fn current(&self) -> Option<&MergeConflict> {
-        self.conflicts.get(self.cursor)
+        let (path, label) = self.conflicts.front()?;
+        Some(self.displayed.get_or_init(|| MergeConflict {
+            label: label.clone(),
+            diff: diff(self, path),
+        }))
     }
 
-    pub(super) fn choose(&mut self, incoming: bool) {
-        let Some(conflict) = self.current() else {
-            return;
-        };
+    pub(super) fn label(&self) -> Option<&str> {
+        self.conflicts.front().map(|(_, label)| label.as_str())
+    }
+
+    pub(super) fn choose(&mut self, incoming: bool) -> Option<String> {
+        let (path, label) = self.conflicts.pop_front()?;
+        self.displayed.take();
         if incoming {
-            let path = conflict.path.clone();
-            let value = conflict.incoming.clone();
-            if let Some((key, parents)) = path.split_last() {
-                let mut node = &mut self.candidate;
-                for parent in parents {
-                    node = &mut node[parent];
-                }
-                if let Some(value) = value {
-                    node[key] = value;
-                } else {
-                    node.as_object_mut().unwrap().remove(key);
-                }
-            } else {
-                self.candidate = value.unwrap();
+            if path.is_empty() {
+                self.order.swap(0, 1);
             }
+            copy_field(&mut self.candidate, &self.incoming, &path);
         }
-        self.cursor += 1;
+        Some(label)
     }
 
     pub(super) fn collection(&self) -> Result<Collection> {
-        let mut v = self.candidate.clone();
-        // Even a complete-side choice must not reuse IDs from the other history.
-        v["next_id"] = self.local["next_id"]
-            .as_u64()
-            .max(self.incoming["next_id"].as_u64())
-            .into();
-        let mut map = v["contexts"].as_object_mut().unwrap().clone();
-        let mut contexts: Vec<_> = self
-            .order
-            .iter()
-            .filter_map(|key| map.remove(key))
-            .collect();
-        contexts.extend(map.into_values());
-        v["contexts"] = Value::Array(contexts);
-        let c: Collection = serde_json::from_value(v)?;
-        c.validate()?;
-        ensure!(
-            c.deleted_projects
-                .keys()
-                .all(|id| !c.projects.contains_key(id)),
-            "Project is both live and deleted"
-        );
-        Ok(c)
+        decode(self.candidate.clone(), &self.order, self.next_id)
     }
 
     pub(super) fn check_structure(&mut self) {
@@ -204,12 +158,51 @@ impl Fields {
     }
 }
 
+fn restore_order<'a>(v: &mut Value, order: impl Iterator<Item = &'a String>) {
+    let map = v["contexts"].as_object_mut().unwrap();
+    let mut contexts: Vec<_> = order.filter_map(|key| map.remove(key)).collect();
+    contexts.extend(std::mem::take(map).into_values());
+    v["contexts"] = Value::Array(contexts);
+}
+
+fn decode(mut v: Value, order: &[Vec<String>; 2], next_id: u64) -> Result<Collection> {
+    // Even a complete-side choice must not reuse IDs from the other history.
+    v["next_id"] = next_id.into();
+    restore_order(&mut v, order.iter().flatten());
+    let c: Collection = serde_json::from_value(v)?;
+    c.validate()?;
+    ensure!(
+        c.deleted_projects
+            .keys()
+            .all(|id| !c.projects.contains_key(id)),
+        "Project is both live and deleted"
+    );
+    Ok(c)
+}
+
+/// An absent source field means deletion; an empty path selects the whole vault.
+fn copy_field(mut dst: &mut Value, mut src: &Value, path: &[String]) {
+    let Some((key, parents)) = path.split_last() else {
+        dst.clone_from(src);
+        return;
+    };
+    for parent in parents {
+        dst = &mut dst[parent];
+        src = &src[parent];
+    }
+    if let Some(value) = src.get(key) {
+        dst[key].clone_from(value);
+    } else {
+        dst.as_object_mut().unwrap().remove(key);
+    }
+}
+
 fn merge(
     path: &mut Vec<String>,
     base: Option<&Value>,
     local: Option<&Value>,
     incoming: Option<&Value>,
-    conflicts: &mut Vec<MergeConflict>,
+    conflicts: &mut VecDeque<(Vec<String>, String)>,
 ) -> Option<Value> {
     if local == incoming || incoming == base {
         return local.cloned();
@@ -217,23 +210,17 @@ fn merge(
     if local == base {
         return incoming.cloned();
     }
+    fn input(s: &str) -> git2::MergeFileInput<'_> {
+        let mut file = git2::MergeFileInput::new();
+        file.path("field").content(s.as_bytes());
+        file
+    }
     if matches!(
         path.last().map(String::as_str),
         Some("body" | "notes" | "scratch")
     ) && let (Some(Value::String(b)), Some(Value::String(l)), Some(Value::String(r))) =
         (base, local, incoming)
-        && let Ok(text) = git2::merge_file(
-            git2::MergeFileInput::new()
-                .path("field")
-                .content(b.as_bytes()),
-            git2::MergeFileInput::new()
-                .path("field")
-                .content(l.as_bytes()),
-            git2::MergeFileInput::new()
-                .path("field")
-                .content(r.as_bytes()),
-            None,
-        )
+        && let Ok(text) = git2::merge_file(&input(b), &input(l), &input(r), None)
         && text.is_automergeable()
         && let Ok(text) = std::str::from_utf8(text.content())
     {
@@ -262,32 +249,28 @@ fn merge(
         }
         return Some(Value::Object(result));
     }
-    conflicts.push(conflict(path, path.join(" / "), local, incoming));
+    conflicts.push_back((path.clone(), path.join(" / ")));
     local.cloned()
 }
 
-fn conflict(
-    path: &[String],
-    label: String,
-    local: Option<&Value>,
-    incoming: Option<&Value>,
-) -> MergeConflict {
-    fn text(value: Option<&Value>) -> String {
-        match value {
+fn diff(fields: &Fields, path: &[String]) -> String {
+    let text = |root: &Value, order: &[String]| -> String {
+        if path.is_empty() {
+            let mut state = root.clone();
+            restore_order(&mut state, order.iter());
+            return serde_json::to_string_pretty(&state).unwrap();
+        }
+        match path.iter().try_fold(root, |node, key| node.get(key)) {
             None => "(absent)".into(),
             Some(Value::String(s)) => s.clone(),
             Some(v) => serde_json::to_string_pretty(v).unwrap(),
         }
-    }
-    let (a, b) = (text(local), text(incoming));
-    let diff = TextDiff::from_lines(&a, &b)
-        .unified_diff()
-        .header("Local", "Incoming")
-        .to_string();
-    MergeConflict {
-        label,
-        diff,
-        path: path.to_vec(),
-        incoming: incoming.cloned(),
-    }
+    };
+    TextDiff::from_lines(
+        &text(&fields.local, &fields.order[0]),
+        &text(&fields.incoming, &fields.order[1]),
+    )
+    .unified_diff()
+    .header("Local", "Incoming")
+    .to_string()
 }

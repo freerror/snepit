@@ -11,7 +11,7 @@ use fields::Fields;
 
 #[cfg(feature = "sync-client")]
 pub(super) fn agreed(base: &Collection, a: &Collection, b: &Collection) -> Result<Collection> {
-    let mut fields = Fields::new(base, a, b)?;
+    let mut fields = Fields::new(Some(base), a, b)?;
     fields.check_structure();
     fields.agreed(base)
 }
@@ -22,14 +22,7 @@ pub(super) fn compatible(
     keep: &Collection,
     other: &Collection,
 ) -> Result<(Collection, bool)> {
-    let mut fields = Fields::new(base, keep, other)?;
-    fields.check_structure();
-    let conflict = fields.remaining() != 0;
-    while fields.remaining() != 0 {
-        fields.choose(false);
-        fields.check_structure();
-    }
-    Ok((fields.collection()?, conflict))
+    Fields::new(Some(base), keep, other)?.keeping_local()
 }
 pub use fields::MergeConflict;
 use git2::{Oid, Repository};
@@ -94,10 +87,9 @@ impl MergeReview {
     }
     pub fn choose(&mut self, incoming: bool) {
         if let Mode::Diverged(f) = &mut self.mode
-            && let Some(conflict) = f.current()
+            && let Some(label) = f.choose(incoming)
         {
-            self.choices.push((conflict.label.clone(), incoming));
-            f.choose(incoming);
+            self.choices.push((label, incoming));
             f.check_structure();
         }
     }
@@ -155,16 +147,15 @@ impl Vault {
                 ensure!(!bases.is_empty(), "No common vault history");
                 let other =
                     read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(incoming)?)?;
-                let mut fields = if bases.len() == 1 {
-                    let base =
-                        read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(bases[0])?)?;
-                    Fields::new(&base.collection, self.collection(), &other.collection)?
+                let base = if bases.len() == 1 {
+                    Some(
+                        read_snapshot(&self.repo, &self.secret, &self.repo.find_commit(bases[0])?)?
+                            .collection,
+                    )
                 } else {
-                    let mut fields =
-                        Fields::new(self.collection(), self.collection(), &other.collection)?;
-                    fields.whole_vault("Multiple common merge bases; choose one complete state");
-                    fields
+                    None
                 };
+                let mut fields = Fields::new(base.as_ref(), self.collection(), &other.collection)?;
                 fields.check_structure();
                 Mode::Diverged(Box::new(fields))
             }
@@ -184,7 +175,7 @@ impl Vault {
         {
             plan.resumed = true;
             for (label, choice) in saved.choices {
-                if plan.current().is_none_or(|c| c.label != label) {
+                if !matches!(&plan.mode, Mode::Diverged(f) if f.label() == Some(&label)) {
                     break;
                 }
                 plan.choose(choice);
@@ -279,7 +270,7 @@ impl Vault {
 
     pub fn apply_merge(&mut self, review: &MergeReview) -> Result<()> {
         ensure!(
-            review.current().is_none(),
+            review.remaining() == 0,
             "Resolve all conflicts before applying"
         );
         ensure!(
@@ -304,7 +295,7 @@ impl Vault {
                 self.fast_forward(review.local, review.incoming)?;
             }
             Mode::Diverged(fields) => {
-                self.save_with_parent(fields.collection()?, None, Some(review.incoming))?;
+                self.save(fields.collection()?, None, Some(review.incoming))?;
             }
         }
         self.session = Default::default();

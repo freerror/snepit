@@ -153,6 +153,9 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
         .unwrap_err();
     assert!(error.to_string().contains("changed on disk"));
     assert!(writer.collection().scratch.is_empty());
+    assert!(writer.undo().is_err());
+    assert!(writer.can_undo() && !writer.can_redo());
+    assert_eq!(writer.collection().project_path(child), "Parent / Child");
     drop(writer);
     let observed = Vault::open(&path, key(KEY))?;
     assert!(observed.collection().scratch.is_empty());
