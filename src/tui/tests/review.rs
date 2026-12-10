@@ -10,7 +10,10 @@ fn second_session_cannot_open_while_first_has_unsaved_editor_work() -> Result<()
     press(&mut first, "a");
     first.paste("Unsaved title");
     let err = open(&path).err().context("second session must not open")?;
-    assert!(err.to_string().contains("Vault is already open"));
+    assert!(
+        err.to_string().contains("other") && err.to_string().contains("session"),
+        "{err:#}"
+    );
     save(&mut first);
     drop(first);
     let second = open(&path)?;
@@ -52,7 +55,9 @@ fn cold_history_does_not_block_first_frame_or_edits() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
     seed_history(&path)?;
-    std::fs::remove_file(path.join("snepit-history.db"))?;
+    if path.join("snepit-history.db").exists() {
+        std::fs::remove_file(path.join("snepit-history.db"))?;
+    }
     let mut app = open(&path)?;
     let mut terminal = Terminal::new(TestBackend::new(100, 28))?;
     terminal.draw(|frame| view::draw(frame, &mut app))?;
@@ -78,19 +83,18 @@ fn cold_history_does_not_block_first_frame_or_edits() -> Result<()> {
 
 fn seed_history(path: &Path) -> Result<()> {
     let mut vault = Vault::init(path, fixture_key())?;
-    vault.update(|data| {
-        data.add_snippet(Snippet {
+    let id = vault.update(|data| {
+        Ok(data.add_snippet(Snippet {
             title: "History".into(),
             ..Snippet::default()
-        });
-        Ok(())
+        }))
     })?;
     for step in 0..32 {
         vault.update(|data| {
             if step % 2 == 0 {
                 data.scratch = step.to_string();
             } else {
-                data.snippets.get_mut(&1).unwrap().body = step.to_string();
+                data.snippets.get_mut(&id).unwrap().body = step.to_string();
             }
             Ok(())
         })?;

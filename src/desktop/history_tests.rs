@@ -125,21 +125,20 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     let path = temp.path().join("history.git");
     let key = || Zeroizing::new("history fixture passphrase".to_owned());
     let mut vault = Vault::init(&path, key())?;
-    let (mut id, mut other) = (0, 0);
-    vault.update(|c| {
-        other = c.add_snippet(Snippet {
+    let (id, other) = vault.update(|c| {
+        let other = c.add_snippet(Snippet {
             title: "Other".into(),
             body: "expanded".into(),
             ..Default::default()
         });
-        id = c.add_snippet(Snippet {
+        let id = c.add_snippet(Snippet {
             title: "First.sh".into(),
             language: Some("TOML".into()),
             body: format!("old {{% include \"{other}\" %}}\n"),
             expand_on_copy: true,
             ..Default::default()
         });
-        Ok(())
+        Ok((id, other))
     })?;
     vault.update(|c| {
         let item = c.snippets.get_mut(&id).unwrap();

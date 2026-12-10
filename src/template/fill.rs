@@ -71,23 +71,20 @@ impl FillSession {
     pub fn save(&self, vault: &mut Vault) -> Result<Id> {
         let body = self.preview().context("Preview the result before saving")?;
         ensure!(!self.title.trim().is_empty(), "Enter a title");
-        let mut id = 0;
         vault.update(|c| {
             let source = c
                 .snippets
                 .get(&self.source)
                 .context("Source no longer exists")?;
             c.check_active_destination(source.project)?;
-            id = c.add_snippet(Snippet {
+            Ok(c.add_snippet(Snippet {
                 title: self.title.clone(),
                 body: body.into(),
                 project: source.project,
                 tags: source.tags.clone(),
                 language: source.language.clone(),
                 ..Default::default()
-            });
-            Ok(())
-        })?;
-        Ok(id)
+            }))
+        })
     }
 }

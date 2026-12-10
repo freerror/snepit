@@ -1,9 +1,11 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(windows, target_os = "linux"))]
 
 use anyhow::Result;
 use git2::{Oid, Repository};
 use snepit::Vault;
-use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::Path};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::PermissionsExt;
+use std::{fs, io::Write, path::Path};
 use zeroize::Zeroizing;
 
 // Public fixture values, never live credentials or snippets.
@@ -12,6 +14,7 @@ const CHANGED: &str = "new writer payload marker";
 
 fn install_old_objects(path: &Path) -> Result<()> {
     fs::create_dir(path)?;
+    #[cfg(target_os = "linux")]
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     let repo = Repository::init_bare(path)?;
     let odb = repo.odb()?;
@@ -28,32 +31,37 @@ fn install_old_objects(path: &Path) -> Result<()> {
 }
 
 #[test]
-fn old_history_survives_new_writer() -> Result<()> {
+fn numeric_vault_is_not_rewritten_by_the_uuid_app() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
     install_old_objects(&path)?;
-    let open = || Vault::open(&path, Zeroizing::new(KEY.into()));
-    let mut vault = open()?;
-    let (&id, snippet) = vault.collection().snippets.first_key_value().unwrap();
-    assert_eq!(snippet.body, "second fixture body");
-    let history = vault.history(id)?;
-    assert_eq!(history.len(), 2);
-    assert_eq!(vault.version(&history[1])?.body, "first fixture body");
-    vault.update(|collection| {
-        collection.snippets.get_mut(&id).unwrap().body = CHANGED.into();
-        Ok(())
+    let repo = Repository::open_bare(&path)?;
+    let tip = repo.head()?.peel_to_commit()?.id();
+    assert!(Vault::open(&path, Zeroizing::new(KEY.into())).is_err());
+    assert_eq!(repo.head()?.peel_to_commit()?.id(), tip);
+    Ok(())
+}
+
+#[test]
+fn uuid_snapshot_round_trip() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("vault.git");
+    let mut vault = Vault::init(&path, Zeroizing::new(KEY.into()))?;
+    let id = vault.update(|c| {
+        Ok(c.add_snippet(snepit::model::Snippet {
+            title: "Round-trip fixture".into(),
+            body: CHANGED.into(),
+            ..Default::default()
+        }))
     })?;
     drop(vault);
-    let vault = open()?;
+    let vault = Vault::open(&path, Zeroizing::new(KEY.into()))?;
     assert_eq!(vault.collection().snippets[&id].body, CHANGED);
-    let after = vault.history(id)?;
-    assert_eq!(after.len(), 3);
-    assert_eq!(after[1].hash(), history[0].hash());
-    assert_eq!(vault.version(&after[2])?.body, "first fixture body");
     Ok(())
 }
 
 // Keep traces in the parent process's memory, not a second file on disk.
+#[cfg(target_os = "linux")]
 const TRACE: &[&str] = &[
     "-f",
     "-qq",
@@ -67,12 +75,13 @@ const TRACE: &[&str] = &[
 ];
 
 #[test]
+#[cfg(target_os = "linux")]
 #[ignore = "requires strace with ptrace permission"]
 fn inspect_staging_writes() -> Result<()> {
     let run = std::process::Command::new("strace")
         .args(TRACE)
         .arg(std::env::current_exe()?)
-        .args(["--exact", "old_history_survives_new_writer"])
+        .args(["--exact", "uuid_snapshot_round_trip"])
         .output()?;
     assert!(run.status.success(), "traced compatibility test failed");
     inspect_trace(&String::from_utf8(run.stderr)?);
@@ -80,7 +89,7 @@ fn inspect_staging_writes() -> Result<()> {
 }
 
 #[test]
-#[cfg(feature = "tui")]
+#[cfg(all(target_os = "linux", feature = "tui"))]
 #[ignore = "requires python3, a PTY and strace with ptrace permission"]
 fn inspect_cli_init_writes() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -102,10 +111,12 @@ fn inspect_cli_init_writes() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn hex(s: &str) -> String {
     s.bytes().map(|b| format!("\\x{b:02x}")).collect()
 }
 
+#[cfg(target_os = "linux")]
 fn inspect_trace(trace: &str) {
     // Fail closed if no real snapshot page write was observed or data was abbreviated.
     let name = hex("/snapshot");

@@ -6,7 +6,7 @@ use super::{Snapshot, Vault, read_snapshot, sql};
 use crate::model::{Collection, Id};
 use anyhow::{Context, Result};
 use git2::{Oid, Repository};
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
 use zeroize::Zeroizing;
 
@@ -17,7 +17,7 @@ pub(super) type ActivityMap = BTreeMap<Id, Activity>;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub(super) enum Activity {
-    Captured,
+    Added,
     Updated,
     Archived,
     Unarchived,
@@ -28,7 +28,7 @@ pub(super) enum Activity {
 impl Activity {
     fn label(self) -> &'static str {
         match self {
-            Self::Captured => "Captured",
+            Self::Added => "Captured",
             Self::Updated => "Updated",
             Self::Archived => "Archived",
             Self::Unarchived => "Unarchived",
@@ -36,27 +36,6 @@ impl Activity {
             Self::Restored => "Restored version",
         }
     }
-}
-
-pub(super) fn read_activity<'de, D: Deserializer<'de>>(d: D) -> Result<ActivityMap, D::Error> {
-    type JsonMap = BTreeMap<String, Activity>;
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Current(JsonMap),
-        Legacy(Vec<JsonMap>),
-    }
-    let activity = match Stored::deserialize(d)? {
-        Stored::Current(activity) => activity,
-        // Older vaults embedded the whole index, oldest revision first.
-        Stored::Legacy(mut history) => history
-            .pop()
-            .ok_or_else(|| de::Error::custom("Missing revision activity"))?,
-    };
-    activity
-        .into_iter()
-        .map(|(id, event)| Ok((id.parse().map_err(de::Error::custom)?, event)))
-        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -92,7 +71,6 @@ struct SnippetHistory {
 pub(super) struct Index {
     // A legacy `head` checkpoint indexed only first parents, even at the same tip.
     dag_head: String,
-    sync_anchor: bool,
     // Oldest first, allowing constant-growth appends to each snippet's history.
     snippets: BTreeMap<Id, SnippetHistory>,
     #[serde(skip)]
@@ -113,9 +91,16 @@ impl Index {
 
     fn record(&mut self, id: Oid, timestamp: i64, snapshot: &Snapshot) {
         self.dag_head = id.to_string();
-        self.sync_anchor = snapshot.sync_anchor;
         for (&snippet, &activity) in &snapshot.activity {
             let history = self.snippets.entry(snippet).or_default();
+            // A first-parent addition can reinstate a deleted UUID (merge,
+            // undo or explicit recovery). Only the index knows its prior life.
+            let activity = match activity {
+                Activity::Added if history.deleted_at.is_some() => Activity::Restored,
+                // A merge imported the original capture through its second parent.
+                Activity::Added if !history.entries.is_empty() => continue,
+                other => other,
+            };
             history.deleted_at = matches!(activity, Activity::Deleted).then(|| id.to_string());
             if let Some(item) = snapshot.collection.snippets.get(&snippet) {
                 history.title.clone_from(&item.title);
@@ -237,8 +222,7 @@ pub(super) fn changes(old: &Collection, next: &Collection, restored: Option<Id>)
     for (id, item) in &next.snippets {
         let event = match old.snippets.get(id) {
             _ if restored == Some(*id) => Activity::Restored,
-            None if old.previously_allocated(*id) => Activity::Restored,
-            None => Activity::Captured,
+            None => Activity::Added,
             Some(previous) if previous == item => continue,
             Some(previous) if !previous.archived && item.archived => Activity::Archived,
             Some(previous) if previous.archived && !item.archived => Activity::Unarchived,

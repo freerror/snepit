@@ -217,13 +217,9 @@ impl Expansion<'_> {
     fn include(&mut self, parent: Id, reference: &str) -> Result<()> {
         self.visits += 1;
         ensure!(self.visits <= 1024, "Template exceeds 1024 includes");
-        let id: Id = reference
-            .parse()
-            .ok()
-            .filter(|_| reference.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or_else(|| {
-                anyhow::anyhow!("Snippet {parent}: include requires a quoted decimal snippet ID")
-            })?;
+        let id: Id = reference.parse().map_err(|_| {
+            anyhow::anyhow!("Snippet {parent}: include requires a quoted snippet UUID")
+        })?;
         let snippet =
             self.data.snippets.get(&id).ok_or_else(|| {
                 anyhow::anyhow!("Snippet {parent} references missing snippet {id}")

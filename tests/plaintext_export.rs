@@ -20,20 +20,19 @@ fn exports_only_the_current_saved_snapshot_without_overwriting() -> Result<()> {
     let path = temp.path().join("vault.git");
     let dest = temp.path().join("plain repo");
     let mut vault = Vault::init(&path, String::from("only a test passphrase").into())?;
-    let (mut project, mut id) = (0, 0);
     let body = "before {% include \"4\" %}\r\nafter\n";
-    vault.update(|c| {
-        project = c.add_project(Project {
+    let (project, id) = vault.update(|c| {
+        let project = c.add_project(Project {
             title: "Examples".into(),
             ..Default::default()
         });
-        id = c.add_snippet(Snippet {
+        let id = c.add_snippet(Snippet {
             title: "../../unsafe".into(),
             project: Some(project),
             body: "old secret".into(),
             ..Default::default()
         });
-        Ok(())
+        Ok((project, id))
     })?;
     vault.update(|c| {
         let s = c.snippets.get_mut(&id).unwrap();
@@ -83,7 +82,7 @@ fn check_repository(
     let meta: serde_json::Value =
         serde_json::from_slice(&fs::read(dest.join(format!("snippets/{id}.json")))?)?;
     assert_eq!(meta["title"], "../../unsafe");
-    assert_eq!(meta["project"], project);
+    assert_eq!(meta["project"], project.to_string());
     assert_eq!(meta["expand_on_copy"], true);
     assert_eq!(meta["archived"], true);
     let index = repo.index()?;

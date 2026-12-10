@@ -202,7 +202,7 @@ mod tests {
         // A destination can become invalid after the picker opens.
         data.projects.get_mut(&other).unwrap().archived = true;
         assert_eq!(choices(&data, project), [None]);
-        for invalid in [source, child, other, Id::MAX] {
+        for invalid in [source, child, other, Id::new_v4()] {
             assert!(data.move_item(project, Some(invalid)).is_err());
             assert_eq!(data.projects[&source].parent, None);
         }

@@ -54,10 +54,7 @@ fn diverged(repo: &Repository, secret: &str, local: Oid, remote: Oid) -> Result<
     let load =
         |id| -> Result<_> { Ok(read_snapshot(repo, secret, &repo.find_commit(id)?)?.collection) };
     let (base, ours, theirs) = (load(bases[0])?, load(local)?, load(remote)?);
-    if base.needs_allocation_choice(&ours, &theirs) {
-        return Ok(pending);
-    }
-    let (combined, conflict) = compatible(&base, &theirs, &ours)?;
+    let (mut combined, conflict) = compatible(&base, &theirs, &ours)?;
     if !conflict {
         return Ok(same(revision(
             repo,
@@ -67,26 +64,56 @@ fn diverged(repo: &Repository, secret: &str, local: Oid, remote: Oid) -> Result<
             combined,
         )?));
     }
-    // An anchor with a higher next_id would make disputed new IDs look shared on
-    // the next sync, even if a later template now refers to different snippets.
-    if ours.snippets.iter().any(|(id, item)| {
-        !base.previously_allocated(*id)
-            && theirs.snippets.get(id).is_some_and(|other| other != item)
-    }) {
-        return Ok(pending);
-    }
     // Never acknowledge the conflicting parent as merged. Each side can still advance
     // independent changes while retaining its own version of unresolved fields.
-    let (partial, _) = compatible(&base, &ours, &theirs)?;
+    let (mut partial, _) = compatible(&base, &ours, &theirs)?;
     if partial == ours && combined == theirs {
         return Ok(pending);
     }
     // Some combinations of independently valid choices have no valid common
     // intermediate state (e.g. a project deletion with a dependent snippet).
     // In that case mirror the immutable tip but leave both live states for review.
-    let Ok(common) = agreed(&base, &theirs, &ours) else {
+    let Ok(mut common) = agreed(&base, &theirs, &ours) else {
         return Ok(pending);
     };
+    // A recovery pointer isn't a Git edge. Hold back only deletions whose
+    // pre-deletion snapshot would be unreachable from this partial tip.
+    for (tip, parent, next) in [
+        (bases[0], &base, &mut common),
+        (local, &ours, &mut partial),
+        (remote, &theirs, &mut combined),
+    ] {
+        let mut deferred = Vec::new();
+        for (&id, entry) in &next.deleted_projects {
+            if parent.deleted_projects.get(&id) == Some(entry) {
+                continue;
+            }
+            let source = Oid::from_str(&entry.revision)?;
+            if source != tip && !repo.graph_descendant_of(tip, source)? {
+                deferred.push((id, source));
+            }
+        }
+        for (id, source) in deferred {
+            next.deleted_projects.remove(&id);
+            if let Some(old) = parent.deleted_projects.get(&id) {
+                next.deleted_projects.insert(id, old.clone());
+            }
+            let (projects, snippets) = load(source)?.subtree(id)?;
+            for key in projects {
+                if let Some(item) = parent.projects.get(&key) {
+                    next.projects.entry(key).or_insert_with(|| item.clone());
+                }
+            }
+            for key in snippets {
+                if let Some(item) = parent.snippets.get(&key) {
+                    next.snippets.entry(key).or_insert_with(|| item.clone());
+                }
+            }
+        }
+        if next.validate().is_err() {
+            return Ok(pending);
+        }
+    }
     if common == base {
         return Ok(pending);
     }
@@ -113,9 +140,6 @@ fn revision(
         collection,
         parent: parent_hash(Some(first)),
         merged_parent: parent_hash(merged),
-        whole_incoming: None,
-        // Only the agreed anchor is synthesized directly on the merge base.
-        sync_anchor: merged.is_none(),
     };
     let bytes = sql::seal(repo.path(), secret, &snapshot)?;
     write_commit(

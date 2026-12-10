@@ -76,7 +76,7 @@ impl App {
         }
     }
 
-    pub fn edit_project(&mut self, id: u64, notes: bool) -> Result<()> {
+    pub fn edit_project(&mut self, id: Id, notes: bool) -> Result<()> {
         self.edit_item(
             Draft::Project(Some(id), self.data().projects[&id].clone(), None),
             notes,

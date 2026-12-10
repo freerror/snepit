@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    model::Snippet,
+    model::{Id, Snippet},
+    store::tests::offline_captures,
     sync_wire::{Packet, encode},
 };
 
@@ -35,6 +36,7 @@ async fn stopping_worker_interrupts_pending_retry() -> Result<()> {
 
 struct Copies {
     _dir: tempfile::TempDir,
+    base_id: Id,
     a: Vault,
     b: Vault,
 }
@@ -45,24 +47,28 @@ impl Copies {
         let other = dir.path().join("b.git");
         let secret = Zeroizing::new("test only mirror passphrase".to_string());
         let mut a = Vault::init(&path, secret.clone())?;
-        a.update(|c| {
-            c.add_snippet(Snippet {
+        let base_id = a.update(|c| {
+            Ok(c.add_snippet(Snippet {
                 title: "initial".into(),
                 ..Default::default()
-            });
-            Ok(())
+            }))
         })?;
         git2::build::RepoBuilder::new()
             .bare(true)
             .branch("vault")
             .clone(path.to_str().unwrap(), &other)?;
         let b = Vault::open(&other, secret)?;
-        Ok(Self { _dir: dir, a, b })
+        Ok(Self {
+            _dir: dir,
+            a,
+            b,
+            base_id,
+        })
     }
 }
-fn change(v: &mut Vault, body: &str, title: Option<&str>) -> Result<Oid> {
+fn change(v: &mut Vault, base_id: Id, body: &str, title: Option<&str>) -> Result<Oid> {
     v.update(|c| {
-        let item = c.snippets.get_mut(&1).unwrap();
+        let item = c.snippets.get_mut(&base_id).unwrap();
         item.body = body.into();
         if let Some(title) = title {
             item.title = title.into();
@@ -74,9 +80,14 @@ fn change(v: &mut Vault, body: &str, title: Option<&str>) -> Result<Oid> {
 
 #[test]
 fn revision_transfer_rejects_tampering_and_exposes_no_snippet_text() -> Result<()> {
-    let Copies { mut a, b, _dir } = Copies::new()?;
+    let Copies {
+        mut a,
+        b,
+        _dir,
+        base_id,
+    } = Copies::new()?;
     let marker = "private specimen content";
-    let id = change(&mut a, marker, None)?;
+    let id = change(&mut a, base_id, marker, None)?;
     let mut bytes = encode(&a.repo, id)?;
     assert!(!bytes.windows(marker.len()).any(|w| w == marker.as_bytes()));
     let packet = Packet::parse(&bytes, id)?;
@@ -94,23 +105,28 @@ fn revision_transfer_rejects_tampering_and_exposes_no_snippet_text() -> Result<(
 
 #[test]
 fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()> {
-    let Copies { mut a, mut b, _dir } = Copies::new()?;
-    let local = change(&mut a, "my version", Some("my title"))?;
+    let Copies {
+        mut a,
+        mut b,
+        _dir,
+        base_id,
+    } = Copies::new()?;
+    let local = change(&mut a, base_id, "my version", Some("my title"))?;
     b.update(|c| {
         c.scratch = "their scratch".into();
         Ok(())
     })?;
-    let remote = change(&mut b, "their version", None)?;
+    let remote = change(&mut b, base_id, "their version", None)?;
     // The normal file-merge path authenticates and imports the incoming graph, without applying it.
     a.prepare_merge(b.repo.path())?;
     let plan = reconcile(&a.repo, &a.secret, local, Some(remote))?;
     assert!(plan.conflict);
     let remote_view =
         read_snapshot(&a.repo, &a.secret, &a.repo.find_commit(plan.mirror)?)?.collection;
-    assert_eq!(remote_view.snippets[&1].title, "my title");
-    assert_eq!(remote_view.snippets[&1].body, "their version");
+    assert_eq!(remote_view.snippets[&base_id].title, "my title");
+    assert_eq!(remote_view.snippets[&base_id].body, "their version");
     a.fast_forward(local, plan.local)?;
-    assert_eq!(a.collection().snippets[&1].body, "my version");
+    assert_eq!(a.collection().snippets[&base_id].body, "my version");
     assert_eq!(a.collection().scratch, "their scratch");
     assert_eq!(
         plan,
@@ -134,43 +150,46 @@ fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()>
     review.choose(false);
     a.apply_merge(&review)?;
     assert!(a.repo.graph_descendant_of(a.head.unwrap(), plan.mirror)?);
-    assert_eq!(a.collection().snippets[&1].body, "my version");
+    assert_eq!(a.collection().snippets[&base_id].body, "my version");
     Ok(())
 }
 
 #[test]
 fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Result<()> {
-    let Copies { mut a, mut b, _dir } = Copies::new()?;
-    let local = change(&mut a, "local conflict", None)?;
-    change(&mut b, "remote conflict", None)?;
-    b.update(|c| {
-        c.add_snippet(Snippet {
+    let Copies {
+        mut a,
+        mut b,
+        _dir,
+        base_id,
+    } = Copies::new()?;
+    let local = change(&mut a, base_id, "local conflict", None)?;
+    change(&mut b, base_id, "remote conflict", None)?;
+    let kept = b.update(|c| {
+        Ok(c.add_snippet(Snippet {
             title: "independent".into(),
             ..Default::default()
-        });
-        Ok(())
+        }))
     })?;
     let capture = b.head.unwrap();
     b.update(|c| {
-        c.snippets.get_mut(&2).unwrap().body = "edited".into();
+        c.snippets.get_mut(&kept).unwrap().body = "edited".into();
         Ok(())
     })?;
     let edit = b.head.unwrap();
-    b.update(|c| {
-        c.add_snippet(Snippet {
+    let retired = b.update(|c| {
+        Ok(c.add_snippet(Snippet {
             title: "retired".into(),
             body: "recover me".into(),
             ..Default::default()
-        });
-        Ok(())
+        }))
     })?;
-    b.delete_snippets(&[3])?;
+    b.delete_snippets(&[retired])?;
     let deletion = b.head.unwrap();
     a.prepare_merge(b.repo.path())?;
     let plan = reconcile(&a.repo, &a.secret, local, Some(deletion))?;
     assert!(plan.conflict);
     a.fast_forward(local, plan.local)?;
-    assert_eq!(a.collection().snippets[&2].body, "edited");
+    assert_eq!(a.collection().snippets[&kept].body, "edited");
     a.repo.reference(TRACK, plan.mirror, true, "test")?;
     let mut review = a.sync_review()?;
     assert_eq!(review.remaining(), 1);
@@ -179,10 +198,10 @@ fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Re
     let review = b.prepare_merge(a.repo.path())?;
     b.apply_merge(&review)?;
     for v in [&mut a, &mut b] {
-        assert_eq!(v.history(3)?[0].commit, deletion);
-        v.recover_snippet(3)?;
-        assert_eq!(v.collection().snippets[&3].body, "recover me");
-        let history = v.history(2)?;
+        assert_eq!(v.history(retired)?[0].commit, deletion);
+        v.recover_snippet(retired)?;
+        assert_eq!(v.collection().snippets[&retired].body, "recover me");
+        let history = v.history(kept)?;
         assert_eq!(history.last().unwrap().commit, capture);
         assert!(history.iter().any(|r| r.commit == edit));
     }
@@ -190,40 +209,77 @@ fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Re
 }
 
 #[test]
-fn partial_sync_cannot_hide_an_id_collision_from_a_later_template() -> Result<()> {
-    let Copies { mut a, mut b, _dir } = Copies::new()?;
-    for (vault, body, scratch) in [(&mut a, "local", ""), (&mut b, "incoming", "independent")] {
-        vault.update(|c| {
-            c.scratch = scratch.into();
-            c.add_snippet(Snippet {
-                title: "leaf".into(),
-                body: body.into(),
+fn partial_sync_never_advertises_unreachable_project_recovery() -> Result<()> {
+    use crate::model::Project;
+    let Copies {
+        mut a,
+        mut b,
+        base_id,
+        _dir,
+    } = Copies::new()?;
+    let add = |v: &mut Vault| {
+        v.update(|c| {
+            Ok(c.add_project(Project {
+                title: "Offline".into(),
                 ..Default::default()
-            });
-            Ok(())
-        })?;
-    }
-    a.prepare_merge(b.repo.path())?;
-    let assert_pending = |a: &Vault| -> Result<()> {
-        let (local, mirror) = (a.head.unwrap(), b.head.unwrap());
-        assert_eq!(
-            reconcile(&a.repo, &a.secret, local, Some(mirror))?,
-            Plan {
-                local,
-                mirror,
-                conflict: true
-            }
-        );
-        Ok(())
+            }))
+        })
     };
-    assert_pending(&a)?;
-    a.update(|c| {
-        let s = c.snippets.get_mut(&1).unwrap();
-        s.body = r#"{% include "2" %}"#.into();
-        s.expand_on_copy = true;
-        Ok(())
-    })?;
-    assert_pending(&a)
+    let unrelated = add(&mut a)?;
+    let deleted = add(&mut b)?;
+    b.delete_project(deleted)?;
+    let local = change(&mut a, base_id, "ours", None)?;
+    let remote = change(&mut b, base_id, "theirs", None)?;
+    a.prepare_merge(b.repo.path())?;
+    let plan = reconcile(&a.repo, &a.secret, local, Some(remote))?;
+    assert!(plan.conflict);
+    a.fast_forward(local, plan.local)?;
+    // Download only the mirror tip and its new anchor, not A's private history.
+    let anchor = a.repo.find_commit(plan.mirror)?.parent_id(1)?;
+    for oid in [anchor, plan.mirror] {
+        let bytes = encode(&a.repo, oid)?;
+        Packet::parse(&bytes, oid)?.store(&b.repo)?;
+    }
+    b.fast_forward(remote, plan.mirror)?;
+    assert!(a.deleted_projects().next().is_none());
+    assert!(b.collection().projects.contains_key(&unrelated));
+    assert_eq!(a.collection().snippets[&base_id].body, "ours");
+    assert_eq!(b.collection().snippets[&base_id].body, "theirs");
+    b.recover_project(deleted)?;
+    assert!(b.collection().projects.contains_key(&deleted));
+    Ok(())
+}
+
+#[test]
+fn sync_unions_identical_offline_captures_without_duplicating_shared_items() -> Result<()> {
+    let Copies {
+        mut a,
+        mut b,
+        _dir,
+        base_id,
+    } = Copies::new()?;
+    let left = offline_captures(&mut a)?;
+    let right = offline_captures(&mut b)?;
+    a.prepare_merge(b.repo.path())?;
+    let local = a.head.unwrap();
+    let plan = reconcile(&a.repo, &a.secret, local, b.head)?;
+    assert!(!plan.conflict);
+    assert_eq!(plan.local, plan.mirror);
+    a.fast_forward(local, plan.local)?;
+    let review = b.prepare_merge(a.repo.path())?;
+    b.apply_merge(&review)?;
+    assert_eq!(a.collection(), b.collection());
+    let c = b.collection();
+    assert_eq!(c.snippets.len(), 7);
+    assert_eq!(c.snippets[&base_id].title, "initial");
+    assert_eq!(c.projects.len(), 2);
+    for (project, ids) in [left, right] {
+        for id in ids {
+            assert_eq!(c.snippets[&id].body, "Same text");
+            assert_eq!(c.snippets[&id].project, Some(project));
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -283,11 +339,16 @@ async fn live_mirror_race_offline_replay_and_review() -> Result<()> {
     let mirror = Mirror::new(&url, &token)?;
     assert!(Mirror::new(&url, &"!".repeat(32))?.head().await.is_err());
     ensure!(mirror.head().await?.is_none(), "Use an empty test mirror");
-    let Copies { mut a, mut b, _dir } = Copies::new()?;
+    let Copies {
+        mut a,
+        mut b,
+        _dir,
+        base_id,
+    } = Copies::new()?;
     let base = a.head.unwrap();
     cycle(&a.repo, &a.secret, &mirror, &mut None).await?;
     // Each client saves without a connection; their local branches are the persistent outboxes.
-    let a_head = change(&mut a, "from A", None)?;
+    let a_head = change(&mut a, base_id, "from A", None)?;
     b.update(|c| {
         c.scratch = "from B".into();
         Ok(())
@@ -316,22 +377,22 @@ async fn live_mirror_race_offline_replay_and_review() -> Result<()> {
     sync_once(loser, &mirror).await?;
     sync_once(winner, &mirror).await?;
     assert_eq!(winner.head, loser.head);
-    assert_eq!(winner.collection().snippets[&1].body, "from A");
+    assert_eq!(winner.collection().snippets[&base_id].body, "from A");
     assert_eq!(winner.collection().scratch, "from B");
-    change(winner, "overlapping A", Some("new title"))?;
-    change(loser, "overlapping B", None)?;
+    change(winner, base_id, "overlapping A", Some("new title"))?;
+    change(loser, base_id, "overlapping B", None)?;
     sync_once(winner, &mirror).await?;
     let mut review = sync_once(loser, &mirror)
         .await?
         .context("Expected explicit conflict review")?;
-    assert_eq!(loser.collection().snippets[&1].title, "new title");
-    assert_eq!(loser.collection().snippets[&1].body, "overlapping B");
+    assert_eq!(loser.collection().snippets[&base_id].title, "new title");
+    assert_eq!(loser.collection().snippets[&base_id].body, "overlapping B");
     review.choose(false);
     loser.apply_merge(&review)?;
     sync_once(loser, &mirror).await?;
     sync_once(winner, &mirror).await?;
     assert_eq!(winner.head, loser.head);
-    assert_eq!(winner.collection().snippets[&1].body, "overlapping B");
+    assert_eq!(winner.collection().snippets[&base_id].body, "overlapping B");
     Ok(())
 }
 async fn sync_once(vault: &mut Vault, mirror: &Mirror) -> Result<Option<MergeReview>> {

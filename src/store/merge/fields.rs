@@ -14,13 +14,11 @@ pub struct MergeConflict {
 
 pub(super) struct Fields {
     order: [Vec<String>; 2],
-    pub(super) whole_incoming: Option<bool>,
     local: Value,
     incoming: Value,
     candidate: Value,
     conflicts: VecDeque<(Vec<String>, String)>,
     displayed: OnceLock<MergeConflict>,
-    next_id: u64,
 }
 
 // Contexts are stored in display order, but a change to one named context is independent
@@ -54,11 +52,6 @@ impl Fields {
         let (ours, theirs) = (encode(local)?, encode(incoming)?);
         let mut fields = Self {
             order,
-            whole_incoming: None,
-            next_id: ours["next_id"]
-                .as_u64()
-                .unwrap()
-                .max(theirs["next_id"].as_u64().unwrap()),
             local: ours,
             incoming: theirs,
             candidate: Value::Null,
@@ -67,9 +60,6 @@ impl Fields {
         };
         match base {
             None => fields.whole_vault("Multiple common merge bases; choose one complete state"),
-            Some(base) if base.needs_allocation_choice(local, incoming) => fields.whole_vault(
-                "Both copies allocated overlapping item IDs; choose one complete state to preserve references",
-            ),
             Some(base) => {
                 fields.candidate = merge(
                     &mut Vec::new(),
@@ -77,7 +67,8 @@ impl Fields {
                     Some(&fields.local),
                     Some(&fields.incoming),
                     &mut fields.conflicts,
-                ).unwrap();
+                )
+                .unwrap();
             }
         }
         Ok(fields)
@@ -99,16 +90,16 @@ impl Fields {
         for (path, _) in &self.conflicts {
             copy_field(&mut self.candidate, &original, path);
         }
-        decode(self.candidate, &self.order, self.next_id)
+        decode(self.candidate, &self.order)
     }
 
     /// The candidate already keeps the local value at each conflict. If that
     /// combination is invalid, sync must keep the entire local state instead.
     #[cfg(feature = "sync-client")]
     pub(super) fn keeping_local(self) -> Result<(Collection, bool)> {
-        match decode(self.candidate, &self.order, self.next_id) {
+        match decode(self.candidate, &self.order) {
             Ok(c) => Ok((c, !self.conflicts.is_empty())),
-            Err(_) => Ok((decode(self.local, &self.order, self.next_id)?, true)),
+            Err(_) => Ok((decode(self.local, &self.order)?, true)),
         }
     }
 
@@ -136,9 +127,6 @@ impl Fields {
     pub(super) fn choose(&mut self, incoming: bool) -> Option<String> {
         let (path, label) = self.conflicts.pop_front()?;
         self.displayed.take();
-        if path.is_empty() {
-            self.whole_incoming = Some(incoming);
-        }
         if incoming {
             if path.is_empty() {
                 self.order.swap(0, 1);
@@ -149,7 +137,7 @@ impl Fields {
     }
 
     pub(super) fn collection(&self) -> Result<Collection> {
-        decode(self.candidate.clone(), &self.order, self.next_id)
+        decode(self.candidate.clone(), &self.order)
     }
 
     pub(super) fn check_structure(&mut self) {
@@ -170,9 +158,7 @@ fn restore_order<'a>(v: &mut Value, order: impl Iterator<Item = &'a String>) {
     v["contexts"] = Value::Array(contexts);
 }
 
-fn decode(mut v: Value, order: &[Vec<String>; 2], next_id: u64) -> Result<Collection> {
-    // Even a complete-side choice must not reuse IDs from the other history.
-    v["next_id"] = next_id.into();
+fn decode(mut v: Value, order: &[Vec<String>; 2]) -> Result<Collection> {
     restore_order(&mut v, order.iter().flatten());
     let c: Collection = serde_json::from_value(v)?;
     c.validate()?;
@@ -231,13 +217,12 @@ fn merge(
     {
         return Some(Value::String(text.into()));
     }
-    if matches!(
-        path.last().map(String::as_str),
-        Some("next_id" | "modified")
-    ) && let (Some(a), Some(b)) = (
-        local.and_then(Value::as_i64),
-        incoming.and_then(Value::as_i64),
-    ) {
+    if path.last().is_some_and(|key| key == "modified")
+        && let (Some(a), Some(b)) = (
+            local.and_then(Value::as_i64),
+            incoming.and_then(Value::as_i64),
+        )
+    {
         return Some(a.max(b).into());
     }
     if let (Some(Value::Object(b)), Some(Value::Object(l)), Some(Value::Object(r))) =

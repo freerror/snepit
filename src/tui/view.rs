@@ -239,7 +239,7 @@ fn draw_right(frame: &mut Frame<'_>, app: &mut App, areas: [Rect; 2]) {
                 .unwrap_or_else(|| "Unfiled".into());
             [
                 line(&item.title),
-                format!("Snippet ID: {id}"),
+                format!("ID (i to copy): {id}"),
                 format!("Project: {}", line(&project)),
                 format!(
                     "Status: {}{}",

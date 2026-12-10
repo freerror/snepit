@@ -20,14 +20,13 @@ fn shared_vault_session_and_publication() -> Result<()> {
         Vault::open(&path, key()).is_err(),
         "session must be exclusive"
     );
-    let mut id = 0;
-    vault.update(|c| {
-        id = c.add_snippet(Snippet {
+    let id = vault.update(|c| {
+        let id = c.add_snippet(Snippet {
             title: "Windows fixture".into(),
             body: "one\r\n\ttwo".into(),
             ..Default::default()
         });
-        Ok(())
+        Ok(id)
     })?;
     drop(vault);
     assert!(

@@ -1,8 +1,8 @@
-use super::{BLOB, Vault, history::Activity, sql, write_commit};
+use super::{BLOB, Vault};
 use crate::model::{Draft, Project, Snippet};
-use anyhow::{Context, Result, bail};
-use git2::{Oid, Repository, Signature};
-use std::{fs, os::unix::fs::PermissionsExt};
+use anyhow::{Context, Result};
+use git2::{Oid, Repository};
+use std::fs;
 use zeroize::Zeroizing;
 
 fn key() -> Zeroizing<String> {
@@ -10,7 +10,10 @@ fn key() -> Zeroizing<String> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn failed_initialization_is_retryable_and_never_replaces_a_destination() -> Result<()> {
+    use anyhow::bail;
+    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
     let error = Vault::init_with(&path, key(), || bail!("Injected before first commit"))
@@ -54,9 +57,10 @@ fn workspace_saves_do_not_copy_history_into_git() -> Result<()> {
         }
         Ok(())
     })?;
-    vault.update(|data| {
+    let sample = vault.update(|data| {
+        let sample = *data.snippets.keys().next().unwrap();
         data.snippets.clear();
-        Ok(())
+        Ok(sample)
     })?;
     let mut total = 0;
     // Cross a checkpoint boundary while alternating scratch and draft changes.
@@ -84,7 +88,7 @@ fn workspace_saves_do_not_copy_history_into_git() -> Result<()> {
     );
     drop(vault);
     let vault = Vault::open(&path, key())?;
-    let history = vault.history(1)?;
+    let history = vault.history(sample)?;
     assert_eq!(
         history.iter().map(|r| r.action).collect::<Vec<_>>(),
         ["Deleted", "Captured"]
@@ -99,11 +103,17 @@ fn blob_size(repo: &Repository, commit: Oid) -> Result<usize> {
 }
 
 #[test]
-fn legacy_history_rebuilds_and_corrupt_checkpoint_is_disposable() -> Result<()> {
+fn stale_and_corrupt_checkpoints_are_disposable() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
-    let vault = Vault::init(&path, key())?;
-    let id = append_legacy_snapshot(&vault)?;
+    let mut vault = Vault::init(&path, key())?;
+    let id = vault.update(|c| {
+        Ok(c.add_snippet(Snippet {
+            title: "Checkpoint fixture".into(),
+            body: "original".into(),
+            ..Default::default()
+        }))
+    })?;
     drop(vault);
     let mut vault = Vault::open(&path, key())?;
     assert_eq!(vault.history(id)?[0].action, "Captured");
@@ -131,7 +141,7 @@ fn legacy_history_rebuilds_and_corrupt_checkpoint_is_disposable() -> Result<()> 
         rebuilt.iter().map(|r| r.hash()).collect::<Vec<_>>(),
         history.iter().map(|r| r.hash()).collect::<Vec<_>>()
     );
-    assert_eq!(vault.version(&rebuilt[1])?.body, "legacy");
+    assert_eq!(vault.version(&rebuilt[1])?.body, "original");
     Ok(())
 }
 
@@ -139,14 +149,13 @@ fn legacy_history_rebuilds_and_corrupt_checkpoint_is_disposable() -> Result<()> 
 fn core_rejects_creations_in_archived_projects() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut vault = Vault::init(&temp.path().join("vault"), key())?;
-    let mut parent = 0;
-    vault.update(|data| {
-        parent = data.add_project(Project {
+    let parent = vault.update(|data| {
+        let parent = data.add_project(Project {
             title: "Old project".into(),
             archived: true,
             ..Project::default()
         });
-        Ok(())
+        Ok(parent)
     })?;
     let head = vault.head;
     let snippet_error = vault
@@ -182,14 +191,13 @@ fn core_rejects_creations_in_archived_projects() -> Result<()> {
 fn core_restore_respects_the_affected_parked_draft() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut vault = Vault::init(&temp.path().join("vault"), key())?;
-    let mut id = 0;
-    vault.update(|data| {
-        id = data.add_snippet(Snippet {
+    let id = vault.update(|data| {
+        let id = data.add_snippet(Snippet {
             title: "Live".into(),
             body: "first".into(),
             ..Snippet::default()
         });
-        Ok(())
+        Ok(id)
     })?;
     let first = vault.history(id)?.remove(0);
     vault.update(|data| {
@@ -210,25 +218,4 @@ fn core_restore_respects_the_affected_parked_draft() -> Result<()> {
     assert_eq!(vault.collection().snippets[&id].body, "second");
     assert!(vault.collection().draft.is_some());
     Ok(())
-}
-
-fn append_legacy_snapshot(vault: &Vault) -> Result<u64> {
-    let mut collection = vault.collection().clone();
-    let id = collection.add_snippet(Snippet {
-        title: "Legacy".into(),
-        body: "legacy".into(),
-        ..Snippet::default()
-    });
-    let legacy = serde_json::json!({
-        "parent": vault.head.map(|id| id.to_string()),
-        "collection": collection,
-        "activity": [{}, { id.to_string(): Activity::Captured }],
-    });
-    let bytes = sql::seal(vault.repo.path(), &vault.secret, &legacy)?;
-    let signer = Signature::now("test", "test@localhost")?;
-    let commit = write_commit(&vault.repo, vault.head, &bytes, &signer)?;
-    vault
-        .repo
-        .reference(super::BRANCH, commit, true, "Legacy save")?;
-    Ok(id)
 }

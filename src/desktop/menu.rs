@@ -61,7 +61,7 @@ impl Menu {
                     Help::Templates => {
                         ui.heading("Snippet templates");
                         ui.label("Find the snippet ID in Properties. In the snippet that will include it, check “Template” and use the ID like this:");
-                        ui.monospace("Before {% include \"42\" %} after");
+                        ui.monospace("Before {% include \"cc22af8a-a8b3-4152-955e-290dfc853f41\" %} after");
                         ui.label("Copy content (y) expands includes, including nested templates. The editor and previews show the saved source. Copying a revision uses that version’s source with today’s referenced snippets.");
                         ui.label("Use {{ tab() }} to move to the next field or {{ enter() }} to submit. Windows Shift+T presses and releases each key; copying or saving the rendered text omits these actions. Ordinary tabs and line breaks are preserved.");
                         ui.label("Use {{ now }} or {{ today }} for the local timestamp (YYYYddmmTHHMMSS) or date (YYYY-MM-DD). A declaration on its own line adds no blank line. Declare a local constant before use: {% let name = \"value\" %}{{ name }}. With Template off, copy is literal.");

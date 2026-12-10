@@ -22,10 +22,9 @@ fn project(data: &mut Collection, title: &str, parent: Option<Id>) -> Id {
 #[test]
 fn scoped_lists_reuse_results_but_follow_filter_changes_and_commits() -> Result<()> {
     let (_temp, mut vault) = vault()?;
-    let (mut root, mut child) = (0, 0);
-    vault.update(|data| {
-        root = project(data, "Parent", None);
-        child = project(data, "Child", Some(root));
+    let (root, child) = vault.update(|data| {
+        let root = project(data, "Parent", None);
+        let child = project(data, "Child", Some(root));
         for (project, archived) in [
             (Some(child), false),
             (Some(child), true),
@@ -39,7 +38,7 @@ fn scoped_lists_reuse_results_but_follow_filter_changes_and_commits() -> Result<
                 ..Default::default()
             });
         }
-        Ok(())
+        Ok((root, child))
     })?;
     let mut browser = Browser::default();
     let mut filter = Filter::default();

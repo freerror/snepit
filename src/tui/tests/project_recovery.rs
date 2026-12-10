@@ -25,15 +25,14 @@ fn manager_deletes_selected_subtree_and_recovers_after_restart() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault.git");
     let mut vault = Vault::init(&path, fixture_key())?;
-    let (mut root, mut child, mut direct, mut nested, mut other) = (0, 0, 0, 0, 0);
-    vault.update(|data| {
-        root = data.add_project(project("Tools", None));
-        child = data.add_project(project("Build", Some(root)));
-        direct = data.add_snippet(snippet("Run", Some(root)));
-        nested = data.add_snippet(snippet("Compile", Some(child)));
+    let (root, child, direct, nested, other) = vault.update(|data| {
+        let root = data.add_project(project("Tools", None));
+        let child = data.add_project(project("Build", Some(root)));
+        let direct = data.add_snippet(snippet("Run", Some(root)));
+        let nested = data.add_snippet(snippet("Compile", Some(child)));
         let sibling = data.add_project(project("Zoo", None));
-        other = data.add_snippet(snippet("Unrelated", Some(sibling)));
-        Ok(())
+        let other = data.add_snippet(snippet("Unrelated", Some(sibling)));
+        Ok((root, child, direct, nested, other))
     })?;
     vault.update(|data| {
         data.projects.get_mut(&child).unwrap().archived = true;
@@ -133,12 +132,11 @@ fn recovery_preserves_draft_and_parent_guards_and_session_undo() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault");
     let mut vault = Vault::init(&path, fixture_key())?;
-    let (mut root, mut child) = (0, 0);
-    vault.update(|data| {
-        root = data.add_project(project("One", None));
-        child = data.add_project(project("Two", Some(root)));
+    let (root, child) = vault.update(|data| {
+        let root = data.add_project(project("One", None));
+        let child = data.add_project(project("Two", Some(root)));
         data.draft = Some(Draft::Snippet(None, snippet("Unfinished", Some(child))));
-        Ok(())
+        Ok((root, child))
     })?;
     assert!(
         vault
@@ -167,8 +165,10 @@ fn recovery_preserves_draft_and_parent_guards_and_session_undo() -> Result<()> {
     drop(vault);
     let mut vault = Vault::open(&path, fixture_key())?;
     assert_eq!(
-        vault.deleted_projects().collect::<Vec<_>>(),
-        [(root, "One"), (child, "One / Two")]
+        vault
+            .deleted_projects()
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        [(root, "One"), (child, "One / Two")].into()
     );
     assert!(
         vault

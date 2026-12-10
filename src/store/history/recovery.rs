@@ -95,7 +95,7 @@ impl Vault {
         }
         let mut next = self.collection().clone();
         next.snippets.insert(plan.id, item);
-        self.save_edit(next, Some(plan.id))?;
+        self.save_edit(next, None)?;
         Ok(plan.id)
     }
 }

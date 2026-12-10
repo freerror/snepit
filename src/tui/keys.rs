@@ -171,6 +171,7 @@ impl App {
             }
             K::Char('D') => self.confirm_delete()?,
             K::Char('y') => self.copy_or_fill(false)?,
+            K::Char('i') => self.copy_text(self.selected_snippet()?.to_string()),
             K::Char('F') => self.copy_or_fill(true)?,
             K::Char('Y') => self.copy_list(),
             K::Char('P') => self.paste_snippet()?,

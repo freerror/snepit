@@ -70,7 +70,7 @@ impl Vault {
         write("contexts.json", &pretty(&data.contexts)?)?;
         fs::create_dir(root.join("snippets"))?;
         for (id, s) in &data.snippets {
-            // Only numeric vault IDs enter paths, never user-controlled titles or tags.
+            // Only vault UUIDs enter paths, never user-controlled titles or tags.
             write(&format!("snippets/{id}.txt"), s.body.as_bytes())?;
             let metadata = serde_json::json!({
                 "title": s.title, "notes": s.notes, "tags": s.tags, "project": s.project,

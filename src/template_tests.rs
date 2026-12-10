@@ -1,5 +1,9 @@
 use super::*;
 
+fn id(n: u128) -> Id {
+    Id::from_u128(0x7d23d7f2_8e43_4bb4_8511_000000000000 + n)
+}
+
 fn snippet(body: &str, expand_on_copy: bool) -> Snippet {
     Snippet {
         body: body.into(),
@@ -10,13 +14,16 @@ fn snippet(body: &str, expand_on_copy: bool) -> Snippet {
 
 #[test]
 fn old_tagged_snapshots_remain_readable_without_enabling_expansion() -> Result<()> {
-    let mut old = serde_json::to_value(snippet("{% include \"3\" %}", true))?;
+    let mut old = serde_json::to_value(snippet(
+        "{% include \"7d23d7f2-8e43-4bb4-8511-000000000003\" %}",
+        true,
+    ))?;
     old.as_object_mut().unwrap().remove("expand_on_copy");
     old["tags"] = serde_json::json!(["template"]);
     let item: Snippet = serde_json::from_value(old)?;
     assert!(item.tags.contains("template"));
     assert_eq!(
-        CopyMode::for_snippet(1, &item).render(&Collection::default(), &item.body)?,
+        CopyMode::for_snippet(id(1), &item).render(&Collection::default(), &item.body)?,
         item.body
     );
     Ok(())
@@ -46,14 +53,14 @@ fn copies_nested_current_bodies_but_never_interprets_plain_code() -> Result<()> 
 fn key_actions_only_expand_for_typing() -> Result<()> {
     let mut data = Collection::default();
     data.snippets
-        .insert(2, snippet("{{ tab() }}{{ enter() }}", true));
-    data.snippets.insert(3, snippet("{{ tab() }}", false));
+        .insert(id(2), snippet("{{ tab() }}{{ enter() }}", true));
+    data.snippets.insert(id(3), snippet("{{ tab() }}", false));
     let plan = RenderPlan::prepare(
         &data,
-        1,
+        id(1),
         concat!(
             "{% let x = input(\"Field\", true) %}{{ x }}\t\r\n",
-            "{% include \"2\" %}{% include \"3\" %}\r{{ enter() }}\n",
+            "{% include \"7d23d7f2-8e43-4bb4-8511-000000000002\" %}{% include \"7d23d7f2-8e43-4bb4-8511-000000000003\" %}\r{{ enter() }}\n",
         ),
     )?;
     let answers = ["{{ enter() }}".to_owned()];
@@ -63,7 +70,7 @@ fn key_actions_only_expand_for_typing() -> Result<()> {
         "{{ enter() }}\t\r\n\t\r\n{{ tab() }}\r\r\n\n"
     );
     for invalid in ["{{ tab(1) }}", "{{ escape() }}"] {
-        assert!(RenderPlan::prepare(&data, 1, invalid).is_err());
+        assert!(RenderPlan::prepare(&data, id(1), invalid).is_err());
     }
     Ok(())
 }
@@ -71,20 +78,42 @@ fn key_actions_only_expand_for_typing() -> Result<()> {
 #[test]
 fn invalid_references_are_atomic_errors() {
     let mut data = Collection::default();
-    data.snippets
-        .insert(2, snippet("{% include \"1\" %}", true));
-    data.snippets
-        .insert(1, snippet("{% include \"2\" %}", true));
+    data.snippets.insert(
+        id(2),
+        snippet(
+            "{% include \"7d23d7f2-8e43-4bb4-8511-000000000001\" %}",
+            true,
+        ),
+    );
+    data.snippets.insert(
+        id(1),
+        snippet(
+            "{% include \"7d23d7f2-8e43-4bb4-8511-000000000002\" %}",
+            true,
+        ),
+    );
     for (body, reason) in [
-        ("prefix {% include \"1\" %}", "Circular"),
-        ("prefix {% include \"2\" %}", "Circular"),
-        ("prefix {% include \"3\" %}", "missing snippet 3"),
-        ("prefix {% include \"/etc/passwd\" %}", "decimal"),
+        (
+            "prefix {% include \"7d23d7f2-8e43-4bb4-8511-000000000001\" %}",
+            "Circular",
+        ),
+        (
+            "prefix {% include \"7d23d7f2-8e43-4bb4-8511-000000000002\" %}",
+            "Circular",
+        ),
+        (
+            "prefix {% include \"7d23d7f2-8e43-4bb4-8511-000000000003\" %}",
+            "missing snippet 7d23d7f2-8e43-4bb4-8511-000000000003",
+        ),
+        ("prefix {% include \"/etc/passwd\" %}", "UUID"),
         ("prefix {% include", "Invalid template"),
         ("prefix {{ user }}", "unknown name"),
-        ("{%- include \"1\" %}", "unsupported"),
+        (
+            "{%- include \"7d23d7f2-8e43-4bb4-8511-000000000001\" %}",
+            "unsupported",
+        ),
     ] {
-        let error = CopyMode::Template(1).render(&data, body).unwrap_err();
+        let error = CopyMode::Template(id(1)).render(&data, body).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
     }
 }
@@ -93,11 +122,11 @@ fn invalid_references_are_atomic_errors() {
 fn one_clock_and_local_constants_across_includes() -> Result<()> {
     let mut data = Collection::default();
     data.snippets.insert(
-        2,
+        id(2),
         snippet(r#"{% let x = "child" %}{{ x }}|{{ now }}"#, true),
     );
-    let root = r#"{% let x = "root" %}{{ now }}|{% include "2" %}|{{ x }}|{{ today }}"#;
-    let text = CopyMode::Template(1).render(&data, root)?;
+    let root = r#"{% let x = "root" %}{{ now }}|{% include "7d23d7f2-8e43-4bb4-8511-000000000002" %}|{{ x }}|{{ today }}"#;
+    let text = CopyMode::Template(id(1)).render(&data, root)?;
     let fields: Vec<_> = text.split('|').collect();
     let stamp = fields[0];
     assert_eq!(stamp.len(), 15);
@@ -116,7 +145,7 @@ fn only_standalone_declarations_lose_their_line() -> Result<()> {
             " \t{decl} {newline}\t{{% let a = input(\"A\", false) %}}{newline}{newline}  {{{{ x }}}} {{{{ a }}}}{newline}"
         );
         assert_eq!(
-            RenderPlan::prepare(&data, 1, &body)?.render(&["b".into()])?,
+            RenderPlan::prepare(&data, id(1), &body)?.render(&["b".into()])?,
             format!("{newline}  v b{newline}")
         );
         for (body, expected) in [
@@ -124,7 +153,7 @@ fn only_standalone_declarations_lose_their_line() -> Result<()> {
             (format!("A{newline}  {decl}  "), format!("A{newline}")),
             (format!("  {decl} B"), "   B".into()),
         ] {
-            assert_eq!(CopyMode::Template(1).render(&data, &body)?, expected);
+            assert_eq!(CopyMode::Template(id(1)).render(&data, &body)?, expected);
         }
     }
     Ok(())
@@ -134,10 +163,10 @@ fn only_standalone_declarations_lose_their_line() -> Result<()> {
 fn inputs_are_ordered_deduplicated_and_literal() -> Result<()> {
     let mut data = Collection::default();
     let child = r#"{% let arg = input("Argument", true) %}{{ arg }}"#;
-    data.snippets.insert(2, snippet(child, true));
-    data.snippets.insert(3, snippet("{{ arg }}", true));
-    let body = r#"{% include "2" %}{% let opt = input("Extra", false) %}{% let flag = input("Flag", true, "-v") %} {{ opt }} {{ flag }} {% include "2" %}{% include "3" %}"#;
-    let plan = RenderPlan::prepare(&data, 1, body)?;
+    data.snippets.insert(id(2), snippet(child, true));
+    data.snippets.insert(id(3), snippet("{{ arg }}", true));
+    let body = r#"{% include "7d23d7f2-8e43-4bb4-8511-000000000002" %}{% let opt = input("Extra", false) %}{% let flag = input("Flag", true, "-v") %} {{ opt }} {{ flag }} {% include "7d23d7f2-8e43-4bb4-8511-000000000002" %}{% include "7d23d7f2-8e43-4bb4-8511-000000000003" %}"#;
+    let plan = RenderPlan::prepare(&data, id(1), body)?;
     assert_eq!(
         plan.inputs()
             .iter()
@@ -162,8 +191,8 @@ fn inputs_are_ordered_deduplicated_and_literal() -> Result<()> {
     assert!(
         RenderPlan::prepare(
             &data,
-            1,
-            r#"{% include "2" %}{% let arg = input("Other", false) %}"#
+            id(1),
+            r#"{% include "7d23d7f2-8e43-4bb4-8511-000000000002" %}{% let arg = input("Other", false) %}"#
         )
         .is_err()
     );
@@ -173,21 +202,21 @@ fn inputs_are_ordered_deduplicated_and_literal() -> Result<()> {
 #[test]
 fn expansion_is_bounded_even_for_empty_includes() {
     let mut data = Collection::default();
-    data.snippets.insert(1, snippet("", false));
+    data.snippets.insert(id(1), snippet("", false));
     let render = |data: &Collection, body: &str| {
-        CopyMode::Template(100)
+        CopyMode::Template(id(100))
             .render(data, body)
             .unwrap_err()
             .to_string()
     };
-    let inc = "{% include \"1\" %}";
+    let inc = "{% include \"7d23d7f2-8e43-4bb4-8511-000000000001\" %}";
     assert!(render(&data, &inc.repeat(1025)).contains("1024"));
-    data.snippets.get_mut(&1).unwrap().body = "x".repeat(BYTE_LIMIT);
+    data.snippets.get_mut(&id(1)).unwrap().body = "x".repeat(BYTE_LIMIT);
     assert!(render(&data, &format!("x{inc}")).contains("4 MiB"));
-    for id in 1..40 {
+    for n in 1..40 {
         data.snippets.insert(
-            id,
-            snippet(&format!("{{% include \"{}\" %}}", id + 1), true),
+            id(n),
+            snippet(&format!("{{% include \"{}\" %}}", id(n + 1)), true),
         );
     }
     assert!(render(&data, inc).contains("nesting"));

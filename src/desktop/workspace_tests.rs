@@ -347,16 +347,15 @@ fn bulk_shortcuts_use_windows_modifiers_and_respect_text_focus() -> Result<()> {
 #[test]
 fn deleted_snippet_can_be_recovered_by_keyboard_even_with_an_empty_list() -> Result<()> {
     let (temp, mut vault) = vault_fixture()?;
-    let mut id = 0;
     let original = Snippet {
         title: "Only snippet".into(),
         body: "saved body".into(),
         notes: "saved notes".into(),
         ..Default::default()
     };
-    vault.update(|c| {
-        id = c.add_snippet(original.clone());
-        Ok(())
+    let id = vault.update(|c| {
+        let id = c.add_snippet(original.clone());
+        Ok(id)
     })?;
     let saved = vault.collection().snippets[&id].clone();
     let ctx = Context::default();
@@ -457,9 +456,8 @@ fn deleted_snippet_can_be_recovered_by_keyboard_even_with_an_empty_list() -> Res
 fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
-    let mut dest = 0;
-    vault.update(|c| {
-        dest = c.add_project(Project {
+    let dest = vault.update(|c| {
+        let dest = c.add_project(Project {
             title: "Tools".into(),
             ..Default::default()
         });
@@ -469,7 +467,7 @@ fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
                 ..Default::default()
             });
         }
-        Ok(())
+        Ok(dest)
     })?;
     let ctx = Context::default();
     let mut app = Workspace::new(vault);
@@ -521,16 +519,15 @@ fn snippet_move_search_targets_marks_or_clicked_row() -> Result<()> {
 fn row_copy_uses_the_clicked_snippet_and_leaves_selection_alone() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
     let literal = "line one\r\n{% include \"99\" %}\r\n";
-    let mut first = 0;
-    vault.update(|c| {
-        first = c.add_snippet(Snippet {
+    let first = vault.update(|c| {
+        let first = c.add_snippet(Snippet {
             title: "A".into(),
             body: literal.into(),
             ..Default::default()
         });
         for (title, body) in [
             ("B", format!("before {{% include \"{first}\" %}} after")),
-            ("C", "{% include \"99\" %}".into()),
+            ("C", "{% include \"d85b1407-6266-4ef3-92ee-70a3d70c0999\" %}".into()),
         ] {
             c.add_snippet(Snippet {
                 title: title.into(),
@@ -539,7 +536,7 @@ fn row_copy_uses_the_clicked_snippet_and_leaves_selection_alone() -> Result<()> 
                 ..Default::default()
             });
         }
-        Ok(())
+        Ok(first)
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
@@ -668,15 +665,14 @@ fn fill_previews_then_saves_and_copies_only_on_confirmation() -> Result<()> {
     use PointerButton::Primary;
     let (_temp, mut vault) = vault_fixture()?;
     let body = r#"{% let who = input("Name", true) %}{{ who }} / {{ who }}"#;
-    let mut source = 0;
-    vault.update(|c| {
-        source = c.add_snippet(Snippet {
+    let source = vault.update(|c| {
+        let source = c.add_snippet(Snippet {
             title: "Greeting".into(),
             body: body.into(),
             expand_on_copy: true,
             ..Default::default()
         });
-        Ok(())
+        Ok(source)
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
@@ -779,20 +775,19 @@ fn shift_t_resolves_inputs_without_touching_the_clipboard() -> Result<()> {
 #[test]
 fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
-    let (mut project, mut source) = (0, 0);
-    vault.update(|c| {
-        project = c.add_project(Project {
+    let (project, source) = vault.update(|c| {
+        let project = c.add_project(Project {
             title: "Work".into(),
             ..Default::default()
         });
-        source = c.add_snippet(Snippet {
+        let source = c.add_snippet(Snippet {
             title: "Clock".into(),
             body: "{{ now }}".into(),
             expand_on_copy: true,
             project: Some(project),
             ..Default::default()
         });
-        Ok(())
+        Ok((project, source))
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
@@ -819,18 +814,17 @@ fn failed_fill_save_keeps_preview_and_does_not_copy() -> Result<()> {
 fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
-    let mut target = 0;
-    vault.update(|c| {
+    let target = vault.update(|c| {
         c.add_snippet(Snippet {
             title: "First".into(),
             ..Default::default()
         });
-        target = c.add_snippet(Snippet {
+        let target = c.add_snippet(Snippet {
             title: "Second".into(),
             body: "earlier".into(),
             ..Default::default()
         });
-        Ok(())
+        Ok(target)
     })?;
     for body in ["middle", "current"] {
         vault.update(|c| {
@@ -925,13 +919,12 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
 #[test]
 fn sidebar_menu_leaves_typing_to_focused_revision_search() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
-    let mut id = 0;
-    vault.update(|c| {
-        id = c.add_snippet(Snippet {
+    let id = vault.update(|c| {
+        let id = c.add_snippet(Snippet {
             title: "First".into(),
             ..Default::default()
         });
-        Ok(())
+        Ok(id)
     })?;
     vault.history(id)?; // Warm the history index before exercising keyboard focus.
     let mut app = Workspace::new(vault);
@@ -957,23 +950,22 @@ fn sidebar_menu_leaves_typing_to_focused_revision_search() -> Result<()> {
 #[test]
 fn archive_shortcut_confirms_both_directions_and_preserves_project() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
-    let (mut id, mut project) = (0, 0);
-    vault.update(|c| {
+    let (id, project) = vault.update(|c| {
         let root = c.add_project(Project {
             title: "Tools".into(),
             ..Default::default()
         });
-        project = c.add_project(Project {
+        let project = c.add_project(Project {
             title: "Build".into(),
             parent: Some(root),
             ..Default::default()
         });
-        id = c.add_snippet(Snippet {
+        let id = c.add_snippet(Snippet {
             title: "Example".into(),
             project: Some(project),
             ..Default::default()
         });
-        Ok(())
+        Ok((id, project))
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
@@ -1120,22 +1112,21 @@ fn themed_border_tracks_the_active_pane_without_changing_headings() -> Result<()
 #[test]
 fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
-    let (mut project, mut first, mut last) = (0, 0, 0);
-    vault.update(|c| {
-        project = c.add_project(Project {
+    let (project, first, last) = vault.update(|c| {
+        let project = c.add_project(Project {
             title: "Tools".into(),
             ..Default::default()
         });
-        first = c.add_snippet(Snippet {
+        let first = c.add_snippet(Snippet {
             title: "A".into(),
             ..Default::default()
         });
-        last = c.add_snippet(Snippet {
+        let last = c.add_snippet(Snippet {
             title: "B".into(),
             project: Some(project),
             ..Default::default()
         });
-        Ok(())
+        Ok((project, first, last))
     })?;
     let ctx = Context::default();
     let mut app = Workspace::new(vault);
@@ -1214,24 +1205,23 @@ fn pane_navigation_keeps_the_cursor_separate_from_applied_filters() -> Result<()
 fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
-    let (mut root, mut child, mut snippet) = (0, 0, 0);
-    vault.update(|c| {
-        root = c.add_project(Project {
+    let (root, child, snippet) = vault.update(|c| {
+        let root = c.add_project(Project {
             title: "Parent".into(),
             ..Default::default()
         });
-        child = c.add_project(Project {
+        let child = c.add_project(Project {
             parent: Some(root),
             title: "Child".into(),
             ..Default::default()
         });
-        snippet = c.add_snippet(Snippet {
+        let snippet = c.add_snippet(Snippet {
             project: Some(child),
             title: "Hidden".into(),
             archived: true,
             ..Default::default()
         });
-        Ok(())
+        Ok((root, child, snippet))
     })?;
     let ctx = Context::default();
     let mut app = Workspace::new(vault);
@@ -1297,13 +1287,12 @@ fn project_delete_and_recovery_require_confirmation_and_preserve_the_subtree() -
 #[test]
 fn recovering_a_project_opens_its_active_rows_even_from_an_unrelated_scope() -> Result<()> {
     let (temp, mut vault) = vault_fixture()?;
-    let (mut project, mut other, mut live, mut archived, mut previously_deleted) = (0, 0, 0, 0, 0);
-    vault.update(|c| {
-        project = c.add_project(Project {
+    let (project, other, live, archived, previously_deleted) = vault.update(|c| {
+        let project = c.add_project(Project {
             title: "Restored".into(),
             ..Default::default()
         });
-        other = c.add_project(Project {
+        let other = c.add_project(Project {
             title: "Unrelated".into(),
             ..Default::default()
         });
@@ -1315,10 +1304,10 @@ fn recovering_a_project_opens_its_active_rows_even_from_an_unrelated_scope() -> 
                 ..Default::default()
             })
         };
-        live = add("Active", false);
-        archived = add("Archived", true);
-        previously_deleted = add("Already deleted", false);
-        Ok(())
+        let live = add("Active", false);
+        let archived = add("Archived", true);
+        let previously_deleted = add("Already deleted", false);
+        Ok((project, other, live, archived, previously_deleted))
     })?;
     vault.delete_snippets(&[previously_deleted])?;
     vault.delete_project(project)?;
@@ -1351,9 +1340,8 @@ fn recovering_a_project_opens_its_active_rows_even_from_an_unrelated_scope() -> 
 #[test]
 fn destructive_prompts_center_over_the_workspace_and_own_keyboard_input() -> Result<()> {
     let (_temp, mut vault) = vault_fixture()?;
-    let mut project = 0;
-    vault.update(|c| {
-        project = c.add_project(Project {
+    let project = vault.update(|c| {
+        let project = c.add_project(Project {
             title: "Saved project".into(),
             ..Default::default()
         });
@@ -1365,7 +1353,7 @@ fn destructive_prompts_center_over_the_workspace_and_own_keyboard_input() -> Res
             },
             None,
         ));
-        Ok(())
+        Ok(project)
     })?;
     let ctx = Context::default();
     let mut app = Workspace::new(vault);
@@ -1447,22 +1435,21 @@ fn destructive_prompts_center_over_the_workspace_and_own_keyboard_input() -> Res
 fn project_move_and_archive_keep_children_and_unsaved_editor_notes() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
-    let (mut parent, mut target, mut child) = (0, 0, 0);
-    vault.update(|c| {
-        parent = c.add_project(Project {
+    let (parent, target, child) = vault.update(|c| {
+        let parent = c.add_project(Project {
             title: "Parent".into(),
             ..Default::default()
         });
-        target = c.add_project(Project {
+        let target = c.add_project(Project {
             title: "Move me".into(),
             ..Default::default()
         });
-        child = c.add_project(Project {
+        let child = c.add_project(Project {
             title: "Child".into(),
             parent: Some(target),
             ..Default::default()
         });
-        Ok(())
+        Ok((parent, target, child))
     })?;
     let ctx = Context::default();
     let mut app = Workspace::new(vault);
@@ -1515,17 +1502,16 @@ fn project_move_and_archive_keep_children_and_unsaved_editor_notes() -> Result<(
 fn project_menus_target_the_clicked_row_without_changing_the_filter() -> Result<()> {
     use PointerButton::{Primary, Secondary};
     let (_temp, mut vault) = vault_fixture()?;
-    let (mut first, mut second) = (0, 0);
-    vault.update(|c| {
-        first = c.add_project(Project {
+    let (first, second) = vault.update(|c| {
+        let first = c.add_project(Project {
             title: "One".into(),
             ..Default::default()
         });
-        second = c.add_project(Project {
+        let second = c.add_project(Project {
             title: "Two".into(),
             ..Default::default()
         });
-        Ok(())
+        Ok((first, second))
     })?;
     let mut app = Workspace::new(vault);
     let ctx = Context::default();

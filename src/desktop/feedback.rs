@@ -76,6 +76,8 @@ pub fn paint(ctx: &Context) {
 #[test]
 fn flash_tracks_the_copied_row_and_expires() {
     let ctx = Context::default();
+    let copied = Target::Row(model::Id::new_v4());
+    let other = Target::Row(model::Id::new_v4());
     for (time, trigger, visible) in [
         (0.0, false, false),
         (1.0, true, true),
@@ -89,11 +91,11 @@ fn flash_tracks_the_copied_row_and_expires() {
             },
             |ctx| {
                 if trigger {
-                    copy(ctx, "private".into(), Target::Row(4));
+                    copy(ctx, "private".into(), copied);
                 }
                 paint(ctx);
-                assert_eq!(pressed(ctx, Target::Row(4)), visible);
-                assert!(!pressed(ctx, Target::Row(3)));
+                assert_eq!(pressed(ctx, copied), visible);
+                assert!(!pressed(ctx, other));
             },
         );
         assert_eq!(

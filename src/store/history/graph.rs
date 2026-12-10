@@ -1,7 +1,7 @@
-use super::{Activity, Collection, Entry, Index, Snapshot, read_snapshot};
+use super::{Entry, Index, read_snapshot};
 use anyhow::{Result, ensure};
 use git2::{Oid, Repository};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, btree_map::Entry as Slot};
 
 /// Evaluate each reachable snapshot once, stopping at an authenticated checkpoint.
 /// Release a parent's index on its last use; linear saves only move the index.
@@ -40,7 +40,7 @@ pub(super) fn replay(
     for id in order {
         ensure!(!cancelled(), "History load cancelled");
         let commit = repo.find_commit(id)?;
-        let mut snapshot = read_snapshot(repo, secret, &commit)?;
+        let snapshot = read_snapshot(repo, secret, &commit)?;
         let mut parents = commit.parent_ids().map(|p| {
             let count = uses.get_mut(&p).unwrap();
             *count -= 1;
@@ -52,9 +52,7 @@ pub(super) fn replay(
         });
         let mut index = parents.next().unwrap_or_default();
         if let Some(incoming) = parents.next() {
-            let first = read_snapshot(repo, secret, &commit.parent(0)?)?.collection;
-            let second = read_snapshot(repo, secret, &commit.parent(1)?)?.collection;
-            index.join(incoming, &mut snapshot, &first, &second);
+            index.join(incoming);
         }
         index.record(id, commit.time().seconds(), &snapshot);
         ready.insert(id, index);
@@ -65,65 +63,26 @@ pub(super) fn replay(
 }
 
 impl Index {
-    fn join(
-        &mut self,
-        other: Self,
-        merged: &mut Snapshot,
-        first: &Collection,
-        second: &Collection,
-    ) {
-        let project = |c: &Collection, id: &_| {
-            c.projects.contains_key(id) || c.deleted_projects.contains_key(id)
-        };
-        if merged.whole_incoming == Some(true) {
-            self.snippets.retain(|id, _| {
-                if other.snippets.contains_key(id) || !project(second, id) {
-                    return true;
-                }
-                merged.activity.remove(id);
-                false
-            });
-        }
+    fn join(&mut self, other: Self) {
         for (id, mut incoming) in other.snippets {
-            let unopposed = !self.snippets.contains_key(&id) && !project(first, &id);
-            let changed = merged.activity.get(&id);
-            match self.snippets.get_mut(&id) {
-                Some(local)
-                    if local
-                        .entries
-                        .iter()
-                        .any(|e| e.hash == incoming.entries[0].hash)
-                        || (other.sync_anchor && incoming.entries[0].hash == other.dag_head) =>
-                {
-                    // Shared capture, or an agreed sync anchor introducing this item.
+            match self.snippets.entry(id) {
+                Slot::Vacant(slot) => {
+                    slot.insert(incoming);
+                }
+                Slot::Occupied(mut slot) => {
+                    let local = slot.get_mut();
+                    // A partial sync may introduce a synthetic capture before we
+                    // receive the original. Put the actual capture and edits first.
+                    if incoming.entries[0].hash != local.entries[0].hash
+                        && incoming
+                            .entries
+                            .iter()
+                            .any(|e| e.hash == local.entries[0].hash)
+                    {
+                        std::mem::swap(&mut local.entries, &mut incoming.entries);
+                    }
                     append_unique(&mut local.entries, incoming.entries);
                 }
-                Some(local)
-                    if incoming
-                        .entries
-                        .iter()
-                        .any(|e| e.hash == local.entries[0].hash) =>
-                {
-                    // The first local row was an anchor: insert the real capture and
-                    // its edits before it, retaining any later local edits.
-                    append_unique(&mut incoming.entries, std::mem::take(&mut local.entries));
-                    local.entries = incoming.entries;
-                }
-                // Independent allocations share a number, not a history. Merge activity
-                // is relative to parent zero: an unchanged item kept that parent's copy.
-                _ if (unopposed && incoming.deleted_at.is_some())
-                    || merged
-                        .whole_incoming
-                        .unwrap_or(unopposed || changed.is_some()) =>
-                {
-                    if matches!(changed, Some(Activity::Deleted)) {
-                        // The deletion is relative to the rejected local snippet; keep
-                        // the selected incoming lineage's own recovery point instead.
-                        merged.activity.remove(&id);
-                    }
-                    self.snippets.insert(id, incoming);
-                }
-                _ => (),
             }
         }
     }

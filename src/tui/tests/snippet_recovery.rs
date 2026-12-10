@@ -109,7 +109,11 @@ fn recovery_targets_only_the_selection_and_never_overwrites_live_items() -> Resu
         press(&mut app, "Dy");
     }
     create_snippet(&mut app, "Unrelated", "keep");
-    press(&mut app, "RG"); // Pick Second, not First.
+    press(&mut app, "R");
+    app.finish_history();
+    press(&mut app, "/");
+    app.paste("Second");
+    key(&mut app, K::Enter); // Finish filtering, then select the matching row.
     key(&mut app, K::Enter);
     press(&mut app, "y");
     let id = app.snippet_id().unwrap();
@@ -193,23 +197,22 @@ fn undone_project_creation_offers_confirmed_unfiled_recovery_after_restart() -> 
 fn missing_project_must_be_recovered_before_its_deleted_snippet() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut vault = Vault::init(&temp.path().join("vault.git"), fixture_key())?;
-    let (mut root, mut project, mut id) = (0, 0, 0);
-    vault.update(|data| {
-        root = data.add_project(Project {
+    let (root, project, id) = vault.update(|data| {
+        let root = data.add_project(Project {
             title: "Root".into(),
             ..Project::default()
         });
-        project = data.add_project(Project {
+        let project = data.add_project(Project {
             title: "Parent".into(),
             parent: Some(root),
             ..Project::default()
         });
-        id = data.add_snippet(Snippet {
+        let id = data.add_snippet(Snippet {
             title: "Child".into(),
             project: Some(project),
             ..Snippet::default()
         });
-        Ok(())
+        Ok((root, project, id))
     })?;
     vault.update(|data| {
         data.snippets.remove(&id);

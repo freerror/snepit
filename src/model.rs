@@ -2,7 +2,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub type Id = u64;
+pub use uuid::Uuid as Id;
 
 #[derive(Clone, Copy)]
 pub enum ItemTarget {
@@ -95,8 +95,8 @@ impl Draft {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Collection {
-    next_id: Id,
     // Encrypted recovery catalog: display path and the Git tip just before deletion.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) deleted_projects: BTreeMap<Id, DeletedProject>,
@@ -116,7 +116,6 @@ pub(crate) struct DeletedProject {
 impl Default for Collection {
     fn default() -> Self {
         Self {
-            next_id: 1,
             deleted_projects: BTreeMap::new(),
             projects: BTreeMap::new(),
             snippets: BTreeMap::new(),
@@ -134,20 +133,14 @@ impl Default for Collection {
 }
 
 impl Collection {
-    fn allocate(&mut self) -> Id {
-        let id = self.next_id;
-        self.next_id += 1;
-        id
-    }
-
     pub fn add_project(&mut self, project: Project) -> Id {
-        let id = self.allocate();
+        let id = Id::new_v4();
         self.projects.insert(id, project);
         id
     }
 
     pub fn add_snippet(&mut self, snippet: Snippet) -> Id {
-        let id = self.allocate();
+        let id = Id::new_v4();
         self.snippets.insert(id, snippet);
         id
     }
@@ -265,23 +258,6 @@ impl Collection {
         Ok((projects, snippets))
     }
 
-    /// Independently allocated IDs can only merge individually when both sides still
-    /// hold every overlapping ID as a leaf snippet and nothing can reference it.
-    pub(crate) fn needs_allocation_choice(&self, local: &Self, incoming: &Self) -> bool {
-        let first = self.next_id;
-        let end = local.next_id.min(incoming.next_id);
-        first < end
-            && [local, incoming].into_iter().any(|side| {
-                side.draft.is_some()
-                    || side.snippets.range(first..end).count() as u64 != end - first
-                    || side.snippets.values().any(|s| s.expand_on_copy)
-            })
-    }
-
-    pub(crate) fn previously_allocated(&self, id: Id) -> bool {
-        id < self.next_id
-    }
-
     pub(crate) fn same_items(&self, other: &Self) -> bool {
         self.snippets == other.snippets
             && self.projects == other.projects
@@ -289,7 +265,6 @@ impl Collection {
     }
 
     pub(crate) fn with_current_workspace(&self, mut checkpoint: Self) -> Self {
-        checkpoint.next_id = checkpoint.next_id.max(self.next_id);
         checkpoint.scratch.clone_from(&self.scratch);
         checkpoint.draft.clone_from(&self.draft);
         for (id, item) in &mut checkpoint.snippets {
@@ -307,12 +282,11 @@ impl Collection {
 
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
-            self.next_id > 0
-                && self
-                    .projects
-                    .keys()
-                    .chain(self.snippets.keys())
-                    .all(|id| *id > 0 && *id < self.next_id),
+            self.projects
+                .keys()
+                .chain(self.snippets.keys())
+                .chain(self.deleted_projects.keys())
+                .all(|id| id.get_version_num() == 4 && id.get_variant() == uuid::Variant::RFC4122),
             "Invalid item identifiers"
         );
         ensure!(

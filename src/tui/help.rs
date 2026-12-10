@@ -16,8 +16,8 @@ MANAGE       e edit  •  n notes  •  v preview  •  s status  •  m/M move/
 CLIPBOARD    Click [Copy] or press y for the selected snippet body or open preview.
              Y copy visible titles  •  P duplicate last copied snippet
              Terminal clipboard uses OSC 52; enable it in your terminal if needed.
-TEMPLATES    Find the snippet ID in Properties. In another snippet, toggle Template with Ctrl+t and write:
-             Before {% include \"42\" %} after
+TEMPLATES    Press i to copy the selected snippet UUID. In another snippet, toggle Template with Ctrl+t and write:
+             Before {% include \"cc22af8a-a8b3-4152-955e-290dfc853f41\" %} after
              y or [Copy] expands nested includes; editors and previews show source.
              Copy skips {{ tab() }} and {{ enter() }}. Windows desktop Shift+T presses those keys instead.
              Revision copies use historical source and current referenced snippets.

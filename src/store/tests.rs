@@ -6,6 +6,27 @@ use git2::{ObjectType, Repository, Signature};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+/// Three indistinguishable offline captures in an independently created project.
+pub(super) fn offline_captures(
+    vault: &mut Vault,
+) -> Result<(crate::model::Id, [crate::model::Id; 3])> {
+    vault.update(|c| {
+        let project = c.add_project(Project {
+            title: "Offline".into(),
+            ..Default::default()
+        });
+        let ids = std::array::from_fn(|_| {
+            c.add_snippet(Snippet {
+                title: "Same title".into(),
+                body: "Same text".into(),
+                project: Some(project),
+                ..Default::default()
+            })
+        });
+        Ok((project, ids))
+    })
+}
+
 const KEY: &str = "correct battery for the vault";
 
 fn key(text: &str) -> Zeroizing<String> {
@@ -67,13 +88,12 @@ fn encrypted_history_is_durable_and_restore_appends() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault");
     let mut vault = Vault::init(&path, key(KEY))?;
-    let mut id = 0;
-    vault.update(|data| {
+    let id = vault.update(|data| {
         let project = data.add_project(Project {
             title: "private-project".into(),
             ..Project::default()
         });
-        id = data.add_snippet(Snippet {
+        let id = data.add_snippet(Snippet {
             title: "private-title".into(),
             body: "private-first".into(),
             notes: "private-note".into(),
@@ -81,7 +101,7 @@ fn encrypted_history_is_durable_and_restore_appends() -> Result<()> {
             project: Some(project),
             ..Snippet::default()
         });
-        Ok(())
+        Ok(id)
     })?;
     vault.update(|data| {
         data.snippets.get_mut(&id).unwrap().body = "private-second".into();
@@ -122,19 +142,17 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("vault");
     let mut writer = Vault::init(&path, key(KEY))?;
-    let mut parent = 0;
-    let mut child = 0;
-    writer.update(|data| {
-        parent = data.add_project(Project {
+    let (parent, child) = writer.update(|data| {
+        let parent = data.add_project(Project {
             title: "Parent".into(),
             ..Project::default()
         });
-        child = data.add_project(Project {
+        let child = data.add_project(Project {
             title: "Child".into(),
             parent: Some(parent),
             ..Project::default()
         });
-        Ok(())
+        Ok((parent, child))
     })?;
     assert!(
         writer
@@ -168,8 +186,6 @@ fn advance_without_session_lock(vault: &Vault) -> Result<()> {
         collection: vault.collection().clone(),
         parent: super::parent_hash(vault.head),
         merged_parent: None,
-        whole_incoming: None,
-        sync_anchor: false,
         activity: Default::default(),
     };
     let bytes = super::sql::seal(vault.repo.path(), &vault.secret, &snapshot)?;

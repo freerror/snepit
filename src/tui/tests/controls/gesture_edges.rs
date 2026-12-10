@@ -22,9 +22,8 @@ fn seed_snippets(path: &Path, count: usize) -> Result<()> {
 fn navigation_clicks_apply_and_clear_each_scope_without_enter() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut vault = Vault::init(&temp.path().join("vault.git"), fixture_key())?;
-    let mut project = 0;
-    vault.update(|data| {
-        project = data.add_project(Project {
+    let project = vault.update(|data| {
+        let project = data.add_project(Project {
             title: "Tools".into(),
             ..Default::default()
         });
@@ -36,7 +35,7 @@ fn navigation_clicks_apply_and_clear_each_scope_without_enter() -> Result<()> {
                 ..Default::default()
             });
         }
-        Ok(())
+        Ok(project)
     })?;
     let mut app = App::new(vault);
     for (nav, expected) in [

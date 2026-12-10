@@ -12,7 +12,7 @@ pub use merge::{MergeConflict, MergeReview};
 mod platform;
 mod projects;
 pub use projects::RecoveredSnippets;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod regressions;
 mod sql;
 #[cfg(feature = "sync-client")]
@@ -20,7 +20,7 @@ pub(crate) mod sync;
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests;
 mod undo;
-use history::{ActivityMap, Index, changes, read_activity};
+use history::{ActivityMap, Index, changes};
 pub use history::{HistoryJob, PreparedHistory, Revision, SnippetRecovery};
 use undo::SessionHistory;
 
@@ -35,12 +35,6 @@ struct Snapshot {
     parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merged_parent: Option<String>,
-    // Whole-state selection disambiguates independently allocated (even deleted) IDs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    whole_incoming: Option<bool>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    sync_anchor: bool,
-    #[serde(deserialize_with = "read_activity")]
     activity: ActivityMap,
 }
 
@@ -134,11 +128,11 @@ impl Vault {
     }
 
     /// Apply a validated mutation and publish it atomically, or keep the old state.
-    pub fn update(&mut self, change: impl FnOnce(&mut Collection) -> Result<()>) -> Result<()> {
+    pub fn update<T>(&mut self, change: impl FnOnce(&mut Collection) -> Result<T>) -> Result<T> {
         let mut next = self.collection().clone();
-        change(&mut next)?;
+        let result = change(&mut next)?;
         if &next == self.collection() {
-            return Ok(());
+            return Ok(result);
         }
         let current = self.collection();
         ensure!(
@@ -150,7 +144,8 @@ impl Vault {
             "Use Vault::delete_project or Vault::recover_project to change project recovery history"
         );
         next.validate_new_destinations(current)?;
-        self.save_edit(next, None)
+        self.save_edit(next, None)?;
+        Ok(result)
     }
 
     /// Remove the confirmed IDs together, preserving earlier encrypted revisions.
@@ -205,7 +200,7 @@ impl Vault {
         &mut self,
         mut collection: Collection,
         restored: Option<Id>,
-        merged: Option<(Oid, Option<bool>)>,
+        merged: Option<Oid>,
     ) -> Result<Collection> {
         collection.validate()?;
         let signer = Signature::now("snepit", "vault@localhost")?;
@@ -214,9 +209,7 @@ impl Vault {
         let next = Snapshot {
             collection,
             parent: parent_hash(self.head),
-            merged_parent: parent_hash(merged.map(|(oid, _)| oid)),
-            whole_incoming: merged.and_then(|(_, choice)| choice),
-            sync_anchor: false,
+            merged_parent: parent_hash(merged),
             activity,
         };
         let mut tx = self.repo.transaction()?;
@@ -229,7 +222,7 @@ impl Vault {
         let bytes = sql::seal(self.repo.path(), &self.secret, &next)?;
         let id = write_commit(
             &self.repo,
-            self.head.into_iter().chain(merged.map(|(oid, _)| oid)),
+            self.head.into_iter().chain(merged),
             &bytes,
             &signer,
         )?;

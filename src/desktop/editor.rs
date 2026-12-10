@@ -387,7 +387,8 @@ mod tests {
             let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| { form.show(ctx); });
         };
         let key = |key| egui::Event::Key { key, modifiers: ctrl, physical_key: None, pressed: true, repeat: false };
-        for (id, body) in [(1, "first"), (2, "second")] {
+        for body in ["first", "second"] {
+            let id = snepit::model::Id::new_v4();
             let draft = Draft::Snippet(Some(id), snepit::model::Snippet { body: body.into(), ..Default::default() });
             let mut form = Editor::new(draft, &Collection::default());
             frame(&mut form, vec![]);
@@ -406,7 +407,8 @@ mod tests {
 
     #[test]
     fn existing_forms_accept_typing_and_keep_save_and_back_shortcuts() {
-        for draft in [Draft::Snippet(Some(1), Default::default()), Draft::Project(Some(2), Default::default(), None)] {
+        let id = snepit::model::Id::new_v4();
+        for draft in [Draft::Snippet(Some(id), Default::default()), Draft::Project(Some(id), Default::default(), None)] {
             let ctx = egui::Context::default();
             let mut form = Editor::new(draft, &Collection::default());
             let mut frame = |events, modifiers| {

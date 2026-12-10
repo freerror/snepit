@@ -227,7 +227,9 @@ fn keyboard_workflow_from_project_to_restored_revision() -> Result<()> {
     press(&mut app, "di");
     app.paste("git diff");
     save(&mut app);
-    press(&mut app, "HGx");
+    press(&mut app, "H");
+    app.finish_history();
+    press(&mut app, "Gx");
     assert!(matches!(&app.modal, Some(Modal::Preview(p)) if p.body.contains("+git diff")));
     key(&mut app, K::Esc);
     press(&mut app, "Ry");
@@ -361,14 +363,13 @@ fn project_parent_path_survives_parking_and_moves_the_whole_subtree() -> Result<
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join("vault.git");
     let mut vault = Vault::init(&repo, fixture_key())?;
-    let (mut root, mut leaf, mut snippet) = (0, 0, 0);
-    vault.update(|c| {
-        root = c.add_project(Project { title: "Source".into(), ..Default::default() });
-        leaf = c.add_project(Project { title: "Leaf".into(), parent: Some(root), ..Default::default() });
-        snippet = c.add_snippet(Snippet { title: "Keep me".into(), project: Some(leaf), ..Default::default() });
+    let (root, leaf, snippet) = vault.update(|c| {
+        let root = c.add_project(Project { title: "Source".into(), ..Default::default() });
+        let leaf = c.add_project(Project { title: "Leaf".into(), parent: Some(root), ..Default::default() });
+        let snippet = c.add_snippet(Snippet { title: "Keep me".into(), project: Some(leaf), ..Default::default() });
         let dest = c.add_project(Project { title: "Destination".into(), ..Default::default() });
         c.add_project(Project { title: "Nested".into(), parent: Some(dest), ..Default::default() });
-        Ok(())
+        Ok((root, leaf, snippet))
     })?;
     let mut app = App::new(vault);
     app.edit_project(root, false)?;
@@ -459,6 +460,7 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     app.sync();
     press(&mut app, "H");
     assert!(app.focus == Pane::Right);
+    app.finish_history();
     let mut terminal = Terminal::new(TestBackend::new(100, 28))?;
     let frame = terminal.draw(|f| view::draw(f, &mut app))?;
     let cells: String = frame
@@ -477,6 +479,10 @@ fn three_pane_rendering_and_sanitized_preview() -> Result<()> {
     ] {
         assert!(cells.contains(label), "Rendered layout lacks {label}");
     }
+    assert!(cells.contains("i to copy"));
+    let id = app.selected_snippet()?.to_string();
+    press(&mut app, "i");
+    assert_eq!(app.clipboard.as_deref(), Some(id.as_str()));
     let pane = app.lists[1];
     for (row, expected) in ["Example", "  one", "", "    three[31m", ""]
         .into_iter()

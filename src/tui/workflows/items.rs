@@ -247,11 +247,7 @@ impl App {
         let mut item = self.copied.clone().context("Copy a snippet with y first")?;
         item.project = destination;
         item.archived = false;
-        let mut id = 0;
-        self.vault.update(|data| {
-            id = data.add_snippet(item);
-            Ok(())
-        })?;
+        let id = self.vault.update(|data| Ok(data.add_snippet(item)))?;
         self.after_save("Copied snippet saved as a new item");
         self.focus_saved_snippet(id);
         Ok(())
