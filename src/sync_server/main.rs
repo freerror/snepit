@@ -1,4 +1,5 @@
 //! One private mirror per database. Bind loopback; terminate public HTTPS at a reverse proxy.
+//! The mirror keys revisions by Git OID. Snippet and project UUIDs stay inside encrypted snapshots.
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json, Router,

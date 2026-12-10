@@ -353,18 +353,22 @@ fn sync_unions_identical_offline_captures_without_duplicating_shared_items() -> 
     a.fast_forward(local, plan.local)?;
     let review = b.prepare_merge(a.repo.path())?;
     b.apply_merge(&review)?;
+    assert_synced_captures(&a, &b, base_id, [left, right]);
+    Ok(())
+}
+
+fn assert_synced_captures(a: &Vault, b: &Vault, base_id: Id, captures: [(Id, [Id; 3]); 2]) {
     assert_eq!(a.collection(), b.collection());
     let c = b.collection();
     assert_eq!(c.snippets.len(), 7);
     assert_eq!(c.snippets[&base_id].title, "initial");
     assert_eq!(c.projects.len(), 2);
-    for (project, ids) in [left, right] {
+    for (project, ids) in captures {
         for id in ids {
             assert_eq!(c.snippets[&id].body, "Same text");
             assert_eq!(c.snippets[&id].project, Some(project));
         }
     }
-    Ok(())
 }
 
 #[test]
@@ -432,7 +436,8 @@ async fn live_mirror_race_offline_replay_and_review() -> Result<()> {
     } = Copies::new()?;
     let base = a.head.unwrap();
     cycle(&a.repo, &a.secret, &mirror, &mut None).await?;
-    // Each client saves without a connection; their local branches are the persistent outboxes.
+    // Both clients capture identical content offline, under independent snippet and project UUIDs.
+    let captures = [offline_captures(&mut a)?, offline_captures(&mut b)?];
     let a_head = change(&mut a, base_id, "from A", None)?;
     b.update(|c| {
         c.scratch = "from B".into();
@@ -459,9 +464,10 @@ async fn live_mirror_race_offline_replay_and_review() -> Result<()> {
         mirror.advance(winner.head, base).await.is_err(),
         "no rollback even with current CAS token"
     );
-    sync_once(loser, &mirror).await?;
-    sync_once(winner, &mirror).await?;
+    assert!(sync_once(loser, &mirror).await?.is_none());
+    assert!(sync_once(winner, &mirror).await?.is_none());
     assert_eq!(winner.head, loser.head);
+    assert_synced_captures(winner, loser, base_id, captures);
     assert_eq!(winner.collection().snippets[&base_id].body, "from A");
     assert_eq!(winner.collection().scratch, "from B");
     change(winner, base_id, "overlapping A", Some("new title"))?;
