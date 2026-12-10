@@ -1,4 +1,4 @@
-//! One private mirror per database. Bind loopback; terminate public HTTPS at a reverse proxy.
+//! One private mirror per database. Default to loopback; terminate public HTTPS at a reverse proxy.
 //! The mirror keys revisions by Git OID. Snippet and project UUIDs stay inside encrypted snapshots.
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -115,7 +115,7 @@ fn routes(db: Db, token: Zeroizing<String>) -> Router {
 async fn main() -> Result<()> {
     if env::args().skip(1).any(|s| s == "--help" || s == "-h") {
         println!(
-            "Serve one encrypted Snepit vault mirror per private PostgreSQL database.\nSet DATABASE_URL (local/private PostgreSQL), SNEPIT_SYNC_TOKEN (random, 32+ characters)\nand optionally SNEPIT_SYNC_PORT (default 8765). Forward HTTPS requests from a TLS\nreverse proxy to the loopback listener. Never supply the vault passphrase to the server."
+            "Serve one encrypted Snepit vault mirror per private PostgreSQL database.\nSet DATABASE_URL (local/private PostgreSQL), SNEPIT_SYNC_TOKEN (random, 32+ characters)\nand optionally SNEPIT_SYNC_PORT (default 8765) and SNEPIT_SYNC_BIND (default 127.0.0.1).\nForward HTTPS from a TLS reverse proxy. Never supply the vault passphrase to the server."
         );
         return Ok(());
     }
@@ -130,20 +130,28 @@ async fn main() -> Result<()> {
         NoTls,
     )
     .await?;
-    tokio::spawn(async move {
-        if let Err(e) = connection.await {
-            eprintln!("PostgreSQL disconnected: {e}");
-        }
-    });
+    let connection = tokio::spawn(connection);
     db.batch_execute(SCHEMA).await?;
     let port: u16 = env::var("SNEPIT_SYNC_PORT")
         .unwrap_or_else(|_| "8765".into())
         .parse()?;
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let bind = env::var("SNEPIT_SYNC_BIND")
+        .unwrap_or_else(|_| "127.0.0.1".into())
+        .parse::<std::net::IpAddr>()
+        .context("SNEPIT_SYNC_BIND must be an IP address")?;
+    let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     eprintln!(
         "Snepit mirror listening on {} (publish through an HTTPS proxy)",
         listener.local_addr()?
     );
-    axum::serve(listener, routes(Arc::new(db), token)).await?;
+    let api = routes(Arc::new(db), token);
+    tokio::select! {
+        result = async { axum::serve(listener, api).await } => result?,
+        // The API cannot serve without its database; let the supervisor reconnect it.
+        result = connection => {
+            result?.context("PostgreSQL disconnected")?;
+            anyhow::bail!("PostgreSQL connection closed");
+        }
+    }
     Ok(())
 }
