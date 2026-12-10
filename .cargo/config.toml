@@ -1,3 +1,7 @@
+[alias]
+# Drop obsolete Snepit debug variants without rebuilding dependencies or releases.
+clean-dev = "clean --profile dev --package snepit"
+
 [env]
 # Set this environment variable in UCRT64 if MSYS2 is installed elsewhere.
 X86_64_PC_WINDOWS_GNU_OPENSSL_DIR = "C:/msys64/ucrt64"

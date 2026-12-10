@@ -53,12 +53,39 @@ function Get-RuntimeDlls($exe) {
     $dlls.Values
 }
 
+# Keep incompatible Cargo intermediates in separate generations. Source edits
+# reuse the same generation; rustc manages incremental sessions within it.
+function Get-CacheKey {
+    $compiler = & "$bin\rustc.exe" -vV
+    if ($LASTEXITCODE) { throw 'Could not identify the Rust compiler' }
+    $inputs = @($compiler) + @($SdkRoot, $triple, $env:RUSTFLAGS, $env:CARGO_ENCODED_RUSTFLAGS)
+    foreach ($file in 'Cargo.toml','Cargo.lock','.cargo/config.toml',$PSCommandPath) {
+        $inputs += (Get-FileHash -LiteralPath $file).Hash
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($inputs -join "`n")))
+        # A short directory name leaves room for Windows build-script paths.
+        return [BitConverter]::ToString($digest, 0, 10).Replace('-', '').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+}
+
 $oldPath = $env:PATH
+$oldBuildDir = $env:CARGO_BUILD_BUILD_DIR
+$oldIncremental = $env:CARGO_INCREMENTAL
+$lock = $null
 $oldSsl = $env:X86_64_PC_WINDOWS_GNU_OPENSSL_DIR
 Push-Location -LiteralPath $root
 try {
     $env:PATH = "$bin;$oldPath"
     $env:X86_64_PC_WINDOWS_GNU_OPENSSL_DIR = $SdkRoot
+    $cache = [IO.Directory]::CreateDirectory((Join-Path $target 'windows-build-cache'))
+    # Serialize this script's build/package/prune cycle, including concurrent
+    # invocations with different configurations. The OS releases the lock on exit.
+    $lock = [IO.File]::Open((Join-Path $cache.FullName 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    $key = Get-CacheKey
+    $env:CARGO_BUILD_BUILD_DIR = Join-Path $cache.FullName $key
+    $env:CARGO_INCREMENTAL = '1'
     $flags = @('--locked','--release','--target',$triple,'--target-dir',$target,'--features','desktop')
     & "$bin\cargo.exe" build @flags --bin snepit-desktop --bin snepit --example convert-current
     if ($LASTEXITCODE) { throw "cargo build failed ($LASTEXITCODE)" }
@@ -90,9 +117,20 @@ try {
         if ($LASTEXITCODE -or (Get-FileHash "$($stage.FullName)/$font/LICENSE.md").Hash -ne (Get-FileHash "$root/$font/LICENSE.md").Hash) { throw 'Invalid packaged font license' }
         Move-Item -LiteralPath $zip -Destination "$target/snepit-windows-x64.zip" -Force
     } finally { Remove-Item -LiteralPath $stage.FullName -Recurse -Force }
+    # Only remove obsolete generations in this script's private cache. Never
+    # infer age from file timestamps: a fresh Cargo artifact need not be touched.
+    foreach ($dir in (Get-ChildItem -LiteralPath $cache.FullName -Directory)) {
+        if ($dir.Name -cmatch '^[0-9a-f]{20}$' -and $dir.Name -ne $key -and
+            !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+        }
+    }
     Write-Host "Built $out\$desktop`n      $out\snepit.exe`n      $out\examples\convert-current.exe`n      $target\snepit-windows-x64.zip"
 } finally {
+    if ($lock) { $lock.Dispose() }
     Pop-Location
+    $env:CARGO_BUILD_BUILD_DIR = $oldBuildDir
+    $env:CARGO_INCREMENTAL = $oldIncremental
     $env:PATH = $oldPath
     $env:X86_64_PC_WINDOWS_GNU_OPENSSL_DIR = $oldSsl
 }

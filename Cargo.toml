@@ -5,6 +5,11 @@ edition = "2024"
 publish = false
 default-run = "snepit"
 
+# Keep backtrace locations without full debug info. Dev and test builds retain
+# Cargo's default incremental compilation.
+[profile.dev]
+debug = "line-tables-only"
+
 [features]
 default = ["tui"]
 server = ["dep:axum", "dep:tokio-postgres", "dep:tokio", "dep:subtle"]
