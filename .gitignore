@@ -1,14 +1,28 @@
-.worktrees/
-/target/
+# Local planning and editor settings
 .issues/
+.zed/
+.vscode/
+.vs/
+.idea/
+*.code-workspace
 
-# Local sync credentials, bare vaults, and vault backups are not source files.
+# Local worktrees and build output
+.worktrees/
+target/
+/snepit-build/
+/snepit-windows-x64.zip
+
+# Local environment files (keep sanitized examples trackable)
 .env
 .env.*
+*.env
 !.env.example
-snepit-sync.env
+
+# Vault repositories, backups, and SQLite files including sidecars
+vault/
 *.git/
 *.git.zip
 vault.db
+vault.db-*
 snepit-history.db*
-.zed/
+snepit-merge-review.db*
