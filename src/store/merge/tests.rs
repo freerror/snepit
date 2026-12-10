@@ -82,6 +82,10 @@ fn fast_forward_to_a_merge_keeps_the_longer_second_parent_history() -> Result<()
         Ok(())
     })?;
     expected.insert(p.local.head.unwrap());
+    // Save a checkpoint on the local branch *after* the fork point.
+    let path = p.local.repo.path().to_path_buf();
+    drop(p.local);
+    p.local = Vault::open(&path, key())?;
     assert_eq!(p.local.history(p.base)?.len(), 2);
     let review = p.local.prepare_merge(&p.source)?;
     p.local.apply_merge(&review)?;
@@ -97,10 +101,20 @@ fn fast_forward_to_a_merge_keeps_the_longer_second_parent_history() -> Result<()
         Ok(ids)
     };
     let ids = check(&p.other)?;
+    let reads = &crate::store::tests::SNAPSHOT_READS;
+    reads.set(0);
     assert_eq!(check(&p.local)?, ids);
+    assert_eq!(
+        reads.get(),
+        8,
+        "only seven side commits and the merge need decoding"
+    );
     drop(p.other);
     let reopened = Vault::open(&p.source, key())?;
+    let visits = &crate::store::tests::HISTORY_VISITS;
+    visits.set(0);
     assert_eq!(check(&reopened)?, ids);
+    assert_eq!(visits.get(), 0, "exact checkpoint must not walk Git");
     let revision = reopened
         .history(p.base)?
         .into_iter()
@@ -195,9 +209,13 @@ fn identical_offline_captures_keep_their_ids_and_references_after_file_merge() -
     assert_eq!(v.collection().projects.len(), 2);
     for id in theirs {
         let history = v.history(id)?;
-        assert_eq!(history.len(), 1);
+        assert_eq!(history.len(), 2);
         assert_eq!(
-            (history[0].action, history[0].commit),
+            (history[0].action, Some(history[0].commit)),
+            ("Synced", v.head)
+        );
+        assert_eq!(
+            (history[1].action, history[1].commit),
             ("Captured", incoming_capture)
         );
     }

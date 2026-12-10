@@ -357,7 +357,7 @@ impl App {
         self.modal = Some(Modal::Confirm(
             format!(
                 "Restore content from {}? This adds a new revision.",
-                &revision.hash()[..8]
+                revision.short_id()
             ),
             Confirm::Restore(revision),
         ));

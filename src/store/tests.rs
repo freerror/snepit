@@ -6,6 +6,10 @@ use git2::{ObjectType, Repository, Signature};
 use std::path::Path;
 use zeroize::Zeroizing;
 
+thread_local! { pub(super) static SNAPSHOT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+thread_local! { pub(super) static HISTORY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 /// Three indistinguishable offline captures in an independently created project.
 pub(super) fn offline_captures(
     vault: &mut Vault,
@@ -187,6 +191,7 @@ fn advance_without_session_lock(vault: &Vault) -> Result<()> {
         parent: super::parent_hash(vault.head),
         merged_parent: None,
         activity: Default::default(),
+        captured_additions: None,
     };
     let bytes = super::sql::seal(vault.repo.path(), &vault.secret, &snapshot)?;
     let signer = Signature::now("test", "test@localhost")?;

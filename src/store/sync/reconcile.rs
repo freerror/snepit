@@ -137,6 +137,7 @@ fn revision(
     }
     let snapshot = Snapshot {
         activity: changes(previous, &collection, None),
+        captured_additions: Some(false),
         collection,
         parent: parent_hash(Some(first)),
         merged_parent: parent_hash(merged),

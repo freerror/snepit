@@ -156,6 +156,15 @@ fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()>
 
 #[test]
 fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Result<()> {
+    check_partial_sync_history(false)
+}
+
+#[test]
+fn old_partial_sync_anchors_are_not_second_captures() -> Result<()> {
+    check_partial_sync_history(true)
+}
+
+fn check_partial_sync_history(legacy: bool) -> Result<()> {
     let Copies {
         mut a,
         mut b,
@@ -186,10 +195,78 @@ fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Re
     b.delete_snippets(&[retired])?;
     let deletion = b.head.unwrap();
     a.prepare_merge(b.repo.path())?;
-    let plan = reconcile(&a.repo, &a.secret, local, Some(deletion))?;
+    let mut plan = reconcile(&a.repo, &a.secret, local, Some(deletion))?;
     assert!(plan.conflict);
+    let mut anchor = a.repo.find_commit(plan.local)?.parent_id(1)?;
+    // Deserialize the new anchor with the old clients' closed activity enum.
+    #[derive(serde::Deserialize)]
+    enum OldActivity {
+        Added,
+        Updated,
+        Archived,
+        Unarchived,
+        Deleted,
+        Restored,
+    }
+    let old: crate::store::Snapshot<
+        crate::model::Collection,
+        std::collections::BTreeMap<Id, OldActivity>,
+    > = crate::store::read_snapshot_in(
+        &a.repo,
+        &a.secret,
+        &a.repo.find_commit(anchor)?,
+        a.repo.path(),
+    )?;
+    assert!(matches!(old.activity[&kept], OldActivity::Added));
+    if legacy {
+        // Reproduce the old authenticated snapshots, including their Git parent links.
+        let rewrite = |id, side: Option<Oid>| -> Result<Oid> {
+            use crate::store::{sql, write_commit};
+            let commit = a.repo.find_commit(id)?;
+            let mut snap = read_snapshot(&a.repo, &a.secret, &commit)?;
+            snap.captured_additions = None;
+            snap.merged_parent = side.map(|p| p.to_string());
+            let bytes = sql::seal(a.repo.path(), &a.secret, &snap)?;
+            write_commit(
+                &a.repo,
+                std::iter::once(commit.parent_id(0)?).chain(side),
+                &bytes,
+                &commit.author(),
+            )
+        };
+        anchor = rewrite(anchor, None)?;
+        plan.local = rewrite(plan.local, Some(anchor))?;
+        plan.mirror = rewrite(plan.mirror, Some(anchor))?;
+    }
     a.fast_forward(local, plan.local)?;
     assert_eq!(a.collection().snippets[&kept].body, "edited");
+    if legacy {
+        // File-merge the original, before it has accepted the mirror merge.
+        for tip in [capture, edit] {
+            let clone = |v: &Vault, suffix: &str| -> Result<Repository> {
+                Ok(git2::build::RepoBuilder::new()
+                    .bare(true)
+                    .branch("vault")
+                    .clone(
+                        v.repo.path().to_str().unwrap(),
+                        &_dir.path().join(format!("{tip}-{suffix}")),
+                    )?)
+            };
+            let original = clone(&b, "original")?;
+            original.reference(crate::store::BRANCH, tip, true, "fixture")?;
+            let copy = clone(&a, "copy")?;
+            let mut v = Vault::open(copy.path(), a.secret.clone())?;
+            let mut review = v.prepare_merge(original.path())?;
+            while review.remaining() > 0 {
+                review.choose(false);
+            }
+            v.apply_merge(&review)?;
+            let history = v.history(kept)?;
+            for (id, action) in [(capture, "Captured"), (anchor, "Added")] {
+                assert!(history.iter().any(|r| r.commit == id && r.action == action));
+            }
+        }
+    }
     a.repo.reference(TRACK, plan.mirror, true, "test")?;
     let mut review = a.sync_review()?;
     assert_eq!(review.remaining(), 1);
@@ -203,6 +280,14 @@ fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Re
         assert_eq!(v.collection().snippets[&retired].body, "recover me");
         let history = v.history(kept)?;
         assert_eq!(history.last().unwrap().commit, capture);
+        assert_eq!(history.iter().filter(|r| r.action == "Captured").count(), 1);
+        for copy in [anchor, plan.local] {
+            assert!(
+                history.iter().any(
+                    |r| r.commit == copy && r.action == if legacy { "Added" } else { "Synced" }
+                )
+            );
+        }
         assert!(history.iter().any(|r| r.commit == edit));
     }
     Ok(())

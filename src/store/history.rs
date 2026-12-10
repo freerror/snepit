@@ -7,7 +7,11 @@ use crate::model::{Collection, Id};
 use anyhow::{Context, Result};
 use git2::{Oid, Repository};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io::Write,
+    path::PathBuf,
+};
 use zeroize::Zeroizing;
 
 const CACHE: &str = "snepit-history.db";
@@ -23,16 +27,20 @@ pub(super) enum Activity {
     Unarchived,
     Deleted,
     Restored,
+    Synced,
+    Captured,
 }
 
 impl Activity {
     fn label(self) -> &'static str {
         match self {
-            Self::Added => "Captured",
+            Self::Added => "Added",
+            Self::Captured => "Captured",
             Self::Updated => "Updated",
             Self::Archived => "Archived",
             Self::Unarchived => "Unarchived",
             Self::Deleted => "Deleted",
+            Self::Synced => "Synced",
             Self::Restored => "Restored version",
         }
     }
@@ -44,73 +52,68 @@ pub struct Revision {
     pub(super) snippet: Id,
     pub timestamp: i64,
     pub action: &'static str,
+    prefix: usize,
 }
 
 impl Revision {
     pub fn hash(&self) -> String {
         self.commit.to_string()
     }
-}
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Entry {
-    hash: String,
-    timestamp: i64,
-    activity: Activity,
+    pub fn short_id(&self) -> String {
+        self.hash()[..self.prefix].into()
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct SnippetHistory {
+struct State {
     title: String,
-    entries: Vec<Entry>,
-    // Recovery uses the selected parent's deletion, not the last row displayed.
     deleted_at: Option<String>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+type Catalog = BTreeMap<Id, State>;
+
+// Cache authenticated changes, not branch-specific interpretations. A new merge
+// can reuse these deltas even when its fork predates the checkpoint.
+type Delta = BTreeMap<Id, (Activity, Option<String>)>;
+type Journal = BTreeMap<String, Delta>;
+
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Index {
-    // A legacy `head` checkpoint indexed only first parents, even at the same tip.
-    dag_head: String,
-    // Oldest first, allowing constant-growth appends to each snippet's history.
-    snippets: BTreeMap<Id, SnippetHistory>,
-    #[serde(skip)]
-    pending: usize,
+    tip: String,
+    journal: Journal,
+    snippets: BTreeMap<Id, Vec<(String, i64, Activity)>>,
+    catalog: Catalog,
 }
 
 impl Index {
-    fn load(repo: &Repository, secret: &str) -> Option<Self> {
-        let bytes = fs::read(repo.path().join(CACHE)).ok()?;
-        sql::unseal(repo.path(), secret, &bytes).ok()
-    }
-
     pub(super) fn append(&mut self, id: Oid, timestamp: i64, snapshot: &Snapshot) -> bool {
-        self.record(id, timestamp, snapshot);
-        self.pending += 1;
-        self.pending.is_multiple_of(CHECKPOINT_INTERVAL)
+        self.record(id, timestamp, delta(snapshot));
+        self.journal.len().is_multiple_of(CHECKPOINT_INTERVAL)
     }
 
-    fn record(&mut self, id: Oid, timestamp: i64, snapshot: &Snapshot) {
-        self.dag_head = id.to_string();
-        for (&snippet, &activity) in &snapshot.activity {
-            let history = self.snippets.entry(snippet).or_default();
+    fn record(&mut self, id: Oid, timestamp: i64, delta: Delta) {
+        self.tip = id.to_string();
+        for (&snippet, (activity, title)) in &delta {
+            let rows = self.snippets.entry(snippet).or_default();
+            let history = self.catalog.entry(snippet).or_default();
             // A first-parent addition can reinstate a deleted UUID (merge,
             // undo or explicit recovery). Only the index knows its prior life.
-            let activity = match activity {
-                Activity::Added if history.deleted_at.is_some() => Activity::Restored,
-                // A merge imported the original capture through its second parent.
-                Activity::Added if !history.entries.is_empty() => continue,
+            let activity = match *activity {
+                Activity::Added | Activity::Captured | Activity::Synced
+                    if history.deleted_at.is_some() =>
+                {
+                    Activity::Restored
+                }
                 other => other,
             };
             history.deleted_at = matches!(activity, Activity::Deleted).then(|| id.to_string());
-            if let Some(item) = snapshot.collection.snippets.get(&snippet) {
-                history.title.clone_from(&item.title);
+            if let Some(title) = title {
+                history.title.clone_from(title);
             }
-            history.entries.push(Entry {
-                hash: id.to_string(),
-                timestamp,
-                activity,
-            });
+            rows.push((self.tip.clone(), timestamp, activity));
         }
+        self.journal.insert(id.to_string(), delta);
     }
 
     pub(super) fn cache(&self, repo: &Repository, secret: &str) {
@@ -127,31 +130,74 @@ impl Index {
         Ok(())
     }
 
-    fn rebuild(
-        repo: &Repository,
-        secret: &str,
-        head: Oid,
-        cancelled: impl Fn() -> bool,
-    ) -> Result<Self> {
-        graph::replay(repo, secret, head, Self::load(repo, secret), cancelled)
-    }
-
     fn revisions(&self, snippet: Id) -> Result<Vec<Revision>> {
-        self.snippets
-            .get(&snippet)
-            .into_iter()
-            .flat_map(|history| &history.entries)
-            .rev()
-            .map(|entry| {
-                Ok(Revision {
-                    commit: Oid::from_str(&entry.hash)?,
-                    snippet,
-                    timestamp: entry.timestamp,
-                    action: entry.activity.label(),
-                })
+        let mut rows = Vec::new();
+        for (hash, timestamp, activity) in self.snippets.get(&snippet).into_iter().flatten().rev() {
+            rows.push(Revision {
+                commit: Oid::from_str(hash)?,
+                snippet,
+                timestamp: *timestamp,
+                action: activity.label(),
+                prefix: 8,
+            });
+        }
+        // A partial-sync copy can be reachable before its independent original capture.
+        if let Some(i) = rows
+            .iter()
+            .position(|r| r.action == Activity::Captured.label())
+        {
+            rows[i..].rotate_left(1);
+        }
+        let width = (4..20)
+            .find(|&n| {
+                let mut seen = HashSet::new();
+                rows.iter().all(|r| seen.insert(&r.commit.as_bytes()[..n]))
             })
-            .collect()
+            .unwrap_or(20);
+        for row in &mut rows {
+            row.prefix = 2 * width;
+        }
+        Ok(rows)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn revision_labels_extend_colliding_commit_prefixes() -> Result<()> {
+    let snippet = Id::new_v4();
+    let mut index = Index::default();
+    index.snippets.insert(
+        snippet,
+        ["deadbeef0", "deadbeef1"]
+            .map(|prefix| (format!("{prefix:0<40}"), 0, Activity::Updated))
+            .into(),
+    );
+    let rows = index.revisions(snippet)?;
+    assert_eq!(
+        rows.iter().map(Revision::short_id).collect::<Vec<_>>(),
+        ["deadbeef10", "deadbeef00"]
+    );
+    Ok(())
+}
+
+fn delta(snapshot: &Snapshot) -> Delta {
+    snapshot
+        .activity
+        .iter()
+        .map(|(&id, &a)| {
+            let title = snapshot
+                .collection
+                .snippets
+                .get(&id)
+                .map(|s| s.title.clone());
+            let action = match (a, snapshot.captured_additions) {
+                (Activity::Added, Some(true)) => Activity::Captured,
+                (Activity::Added, Some(false)) => Activity::Synced,
+                _ => a,
+            };
+            (id, (action, title))
+        })
+        .collect()
 }
 
 /// An owned request for a specific immutable Git tip. Run it off the UI thread.
@@ -169,7 +215,7 @@ pub struct PreparedHistory {
 impl HistoryJob {
     pub fn run(self, cancelled: impl Fn() -> bool) -> Result<PreparedHistory> {
         let repo = Repository::open_bare(&self.path)?;
-        let index = Index::rebuild(&repo, &self.secret, self.head, cancelled)?;
+        let index = graph::replay(&repo, &self.secret, self.head, cancelled)?;
         Ok(PreparedHistory {
             head: self.head,
             index,
@@ -210,7 +256,7 @@ impl Vault {
     fn history_index(&self) -> Result<&Index> {
         if self.index.get().is_none() {
             let head = self.head.context("Vault has no committed snapshot")?;
-            let index = Index::rebuild(&self.repo, &self.secret, head, || false)?;
+            let index = graph::replay(&self.repo, &self.secret, head, || false)?;
             let _ = self.index.set(index);
         }
         self.index.get().context("Vault history unavailable")

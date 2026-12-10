@@ -36,6 +36,9 @@ struct Snapshot<C = Collection, A = ActivityMap> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merged_parent: Option<String>,
     activity: A,
+    // Older clients see the same `Added` activity for captures and imported copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    captured_additions: Option<bool>,
 }
 
 pub struct Vault {
@@ -237,6 +240,7 @@ impl Vault {
             collection,
             parent: parent_hash(self.head),
             merged_parent: parent_hash(merged),
+            captured_additions: Some(merged.is_none()),
             activity,
         };
         let mut tx = self.repo.transaction()?;
@@ -304,6 +308,8 @@ fn parent_hash(parent: Option<Oid>) -> Option<String> {
 }
 
 fn read_snapshot(repo: &Repository, secret: &str, commit: &Commit<'_>) -> Result<Snapshot> {
+    #[cfg(all(test, any(target_os = "linux", windows)))]
+    tests::SNAPSHOT_READS.set(tests::SNAPSHOT_READS.get() + 1);
     read_snapshot_in(repo, secret, commit, repo.path())
 }
 

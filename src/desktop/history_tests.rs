@@ -59,6 +59,101 @@ impl Screen {
 }
 
 #[test]
+fn merged_history_previews_and_compares_both_parents_without_saving() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("vault.git");
+    let copy = temp.path().join("copy.git");
+    let key = || Zeroizing::new("merge history fixture passphrase".to_owned());
+    let mut local = Vault::init(&path, key())?;
+    let id = local.update(|c| {
+        Ok(c.add_snippet(Snippet {
+            title: "Shared".into(),
+            body: "base\n".into(),
+            ..Default::default()
+        }))
+    })?;
+    let repo = git2::Repository::open_bare(&path)?;
+    let tip = || repo.refname_to_id("refs/heads/vault");
+    let base = tip()?;
+    let clone = git2::build::RepoBuilder::new()
+        .bare(true)
+        .branch("vault")
+        .clone(path.to_str().unwrap(), &copy)?;
+    let mut remote = Vault::open(&copy, key())?;
+    for (vault, body) in [(&mut local, "local\n"), (&mut remote, "remote\n")] {
+        vault.update(|c| {
+            c.snippets.get_mut(&id).unwrap().body = body.into();
+            Ok(())
+        })?;
+    }
+    let (ours, theirs) = (tip()?, clone.refname_to_id("refs/heads/vault")?);
+    let mut review = local.prepare_merge(&copy)?;
+    assert_eq!(review.remaining(), 1);
+    review.choose(true);
+    local.apply_merge(&review)?;
+    let merged = tip()?;
+    drop(local);
+    let vault = Vault::open(&path, key())?;
+    vault.accept_history(vault.history_job().unwrap().run(|| false)?);
+    let mut screen = Screen {
+        ctx: Default::default(),
+        history: Default::default(),
+        vault,
+        id,
+    };
+    screen.frame(None);
+    let rows = &screen.history.entries;
+    assert_eq!(rows.len(), 4);
+    for (oid, action) in [
+        (base, "Captured"),
+        (ours, "Updated"),
+        (theirs, "Updated"),
+        (merged, "Updated"),
+    ] {
+        let (label, rev) = rows
+            .iter()
+            .find(|(_, r)| r.hash() == oid.to_string())
+            .unwrap();
+        assert_eq!(
+            label,
+            &format!(
+                "{} {action} {}",
+                rev.short_id(),
+                snepit::revision_labels::date(rev.timestamp)
+            )
+        );
+        assert!(rev.hash().starts_with(&rev.short_id()));
+    }
+    for (oid, body) in [(theirs, "remote\n"), (ours, "local\n")] {
+        screen.history.cursor = screen
+            .history
+            .entries
+            .iter()
+            .position(|(_, r)| r.hash() == oid.to_string())
+            .unwrap();
+        screen.frame(Some((Modifiers::NONE, Key::V)));
+        assert!(matches!(&screen.history.dialog, Some(Dialog::Content(v)) if v.body == body));
+        screen.frame(Some((Modifiers::NONE, Key::Escape)));
+        screen.frame(Some((Modifiers::NONE, Key::X)));
+        assert!(
+            matches!(&screen.history.dialog, Some(Dialog::Content(v)) if if oid == theirs { v.body == "No content differences." } else { v.body.contains("-local\n+remote\n") })
+        );
+        screen.frame(Some((Modifiers::NONE, Key::Escape)));
+        assert_eq!(tip()?, merged);
+    }
+    screen.frame(Some((Modifiers::SHIFT, Key::R)));
+    assert!(
+        matches!(&screen.history.dialog, Some(Dialog::Restore(r)) if r.hash() == ours.to_string())
+    );
+    assert_eq!(tip()?, merged);
+    screen.frame(Some((Modifiers::NONE, Key::Y)));
+    assert_ne!(tip()?, merged);
+    assert_eq!(screen.vault.collection().snippets[&id].body, "local\n");
+    assert_eq!(screen.vault.history(id)?.len(), 5);
+    Ok(())
+}
+
+#[test]
 fn overflowing_revisions_paint_the_idle_scroll_thumb_at_the_dialog_edge() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut vault = Vault::init(

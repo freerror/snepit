@@ -27,7 +27,7 @@ impl Vault {
         Some(
             self.index
                 .get()?
-                .snippets
+                .catalog
                 .iter()
                 .filter_map(|(&id, history)| {
                     history
@@ -46,7 +46,7 @@ impl Vault {
         );
         let hash = self
             .history_index()?
-            .snippets
+            .catalog
             .get(&id)
             .and_then(|history| history.deleted_at.as_deref())
             .context("No such deleted snippet")?;

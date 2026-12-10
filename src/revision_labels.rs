@@ -4,7 +4,7 @@ use time::{OffsetDateTime, macros::format_description};
 pub fn version_label(version: &Revision) -> String {
     format!(
         "{} {} {}",
-        &version.hash()[..8],
+        version.short_id(),
         version.action,
         date(version.timestamp)
     )
