@@ -28,14 +28,14 @@ const BRANCH: &str = "refs/heads/vault";
 const BLOB: &str = "vault.db";
 
 #[derive(Default, Serialize, Deserialize)]
-struct Snapshot {
-    collection: Collection,
+struct Snapshot<C = Collection, A = ActivityMap> {
+    collection: C,
     // Bind the plaintext Git parent pointer to the encrypted snapshot. Git's
     // object hashes then bind the rest of the chain without exposing item IDs.
     parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merged_parent: Option<String>,
-    activity: ActivityMap,
+    activity: A,
 }
 
 pub struct Vault {
@@ -50,13 +50,39 @@ pub struct Vault {
 
 impl Vault {
     pub fn init(path: &Path, secret: Zeroizing<String>) -> Result<Self> {
-        Self::init_with(path, secret, || Ok(()))
+        Self::init_from(path, secret, Collection::default())
+    }
+
+    /// Publish a validated collection as a fresh root, retaining its modification times.
+    pub fn init_from(
+        path: &Path,
+        secret: Zeroizing<String>,
+        collection: Collection,
+    ) -> Result<Self> {
+        ensure!(
+            collection.deleted_projects.is_empty(),
+            "A new vault cannot reference recovery history"
+        );
+        Self::init_with(path, secret, || Ok(collection))
+    }
+
+    /// Authenticate just the branch tip, without locking or staging files in the source.
+    pub fn read_tip_collection<T: serde::de::DeserializeOwned>(
+        path: &Path,
+        secret: &str,
+        staging: &Path,
+    ) -> Result<T> {
+        let repo = Repository::open_bare(path)?;
+        let tip = branch_tip(&repo)?.context("Vault has no committed snapshot")?;
+        let snapshot: Snapshot<T, serde::de::IgnoredAny> =
+            read_snapshot_in(&repo, secret, &repo.find_commit(tip)?, staging)?;
+        Ok(snapshot.collection)
     }
 
     fn init_with(
         path: &Path,
         secret: Zeroizing<String>,
-        before_first_save: impl FnOnce() -> Result<()>,
+        initial_collection: impl FnOnce() -> Result<Collection>,
     ) -> Result<Self> {
         ensure!(
             secret.chars().count() >= 12,
@@ -82,8 +108,7 @@ impl Vault {
             session: SessionHistory::default(),
             _lock: lock,
         };
-        before_first_save()?;
-        vault.save(Collection::default(), None, None)?;
+        vault.save(initial_collection()?, None, None)?;
         #[cfg(windows)]
         {
             // Windows cannot move a directory containing an exclusively open file.
@@ -205,7 +230,9 @@ impl Vault {
         collection.validate()?;
         let signer = Signature::now("snepit", "vault@localhost")?;
         let activity = changes(self.collection(), &collection, restored);
-        collection.stamp(self.collection(), signer.when().seconds());
+        if self.head.is_some() {
+            collection.stamp(self.collection(), signer.when().seconds());
+        }
         let next = Snapshot {
             collection,
             parent: parent_hash(self.head),
@@ -280,12 +307,12 @@ fn read_snapshot(repo: &Repository, secret: &str, commit: &Commit<'_>) -> Result
     read_snapshot_in(repo, secret, commit, repo.path())
 }
 
-fn read_snapshot_in(
+fn read_snapshot_in<C: serde::de::DeserializeOwned, A: serde::de::DeserializeOwned>(
     repo: &Repository,
     secret: &str,
     commit: &Commit<'_>,
     staging: &Path,
-) -> Result<Snapshot> {
+) -> Result<Snapshot<C, A>> {
     ensure!(
         commit.parent_count() <= 2,
         "Unexpected parent count in vault history"
@@ -294,7 +321,7 @@ fn read_snapshot_in(
     ensure!(tree.len() == 1, "Invalid vault snapshot tree");
     let entry = tree.get_name(BLOB).context("Encrypted snapshot missing")?;
     let blob = repo.find_blob(entry.id())?;
-    let snapshot: Snapshot = sql::unseal(staging, secret, blob.content())?;
+    let snapshot: Snapshot<C, A> = sql::unseal(staging, secret, blob.content())?;
     ensure!(
         snapshot.parent == parent_hash(commit.parent_ids().next())
             && snapshot.merged_parent == parent_hash(commit.parent_ids().nth(1)),

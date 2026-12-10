@@ -28,7 +28,7 @@ fn failed_initialization_is_retryable_and_never_replaces_a_destination() -> Resu
     let collision = temp.path().join("collision");
     let error = Vault::init_with(&collision, key(), || {
         fs::create_dir(&collision)?;
-        Ok(())
+        Ok(Default::default())
     })
     .err()
     .context("Expected publication to fail")?;

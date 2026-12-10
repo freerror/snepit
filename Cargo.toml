@@ -26,6 +26,13 @@ name = "snepit-sync-server"
 path = "src/sync_server/main.rs"
 required-features = ["server"]
 
+[[example]]
+name = "convert-current"
+required-features = ["tui"]
+
+[dev-dependencies]
+same-file = "1"
+
 [dependencies]
 axum = { version = "0.8", optional = true }
 # Tokio sleeps in the sync worker; Backon only calculates randomly jittered delays.

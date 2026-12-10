@@ -210,7 +210,7 @@ impl Vault {
         let to = self.repo.odb()?;
         for id in new {
             let commit = remote.find_commit(id)?;
-            let snapshot = super::read_snapshot_in(remote, &self.secret, &commit, self.repo.path())
+            let snapshot: super::Snapshot = super::read_snapshot_in(remote, &self.secret, &commit, self.repo.path())
                 .context(
                     "Could not authenticate incoming history with the local vault passphrase",
                 )?;

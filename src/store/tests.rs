@@ -182,7 +182,7 @@ fn stale_writers_and_invalid_hierarchies_do_not_publish() -> Result<()> {
 }
 
 fn advance_without_session_lock(vault: &Vault) -> Result<()> {
-    let snapshot = super::Snapshot {
+    let snapshot: super::Snapshot = super::Snapshot {
         collection: vault.collection().clone(),
         parent: super::parent_hash(vault.head),
         merged_parent: None,
