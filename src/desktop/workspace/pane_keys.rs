@@ -58,6 +58,11 @@ impl Workspace {
             self.pending_g = false;
             return;
         }
+        if key(Key::Comma) {
+            self.open_sync_settings();
+            ctx.request_repaint();
+            return;
+        }
         let redo = pressed(ctx, Modifiers::CTRL, Key::R);
         if redo || key(Key::U) {
             self.apply_session_edit(redo);

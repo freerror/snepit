@@ -55,7 +55,7 @@ pub struct MergeReview {
 enum Source {
     Vault(PathBuf),
     #[cfg(feature = "sync-client")]
-    Tracking,
+    Tracking(String),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -66,6 +66,21 @@ struct Checkpoint {
 }
 
 impl MergeReview {
+    pub(super) fn lock_source<'a>(&self, remote: &'a Repository) -> Result<git2::Transaction<'a>> {
+        let reference = match &self.source {
+            Source::Vault(_) => BRANCH,
+            #[cfg(feature = "sync-client")]
+            Source::Tracking(track) => track,
+        };
+        let mut guard = remote.transaction()?;
+        guard.lock_ref(reference).context("Source vault is busy")?;
+        ensure!(
+            remote.refname_to_id(reference)? == self.incoming,
+            "Source vault changed; start review again"
+        );
+        Ok(guard)
+    }
+
     pub fn summary(&self) -> &'static str {
         match self.mode {
             Mode::Current => "Already up to date",
@@ -121,13 +136,13 @@ impl Vault {
     }
 
     #[cfg(feature = "sync-client")]
-    pub fn sync_review(&self) -> Result<MergeReview> {
+    pub(super) fn sync_review(&self, track: &str) -> Result<MergeReview> {
         let incoming = self
             .repo
-            .refname_to_id(super::sync::TRACK)
+            .refname_to_id(track)
             .context("No authenticated mirror revision yet")?;
         self.review(
-            Source::Tracking,
+            Source::Tracking(track.to_owned()),
             self.head.context("Empty vault")?,
             incoming,
         )
@@ -210,8 +225,8 @@ impl Vault {
         let to = self.repo.odb()?;
         for id in new {
             let commit = remote.find_commit(id)?;
-            let snapshot: super::Snapshot = super::read_snapshot_in(remote, &self.secret, &commit, self.repo.path())
-                .context(
+            let snapshot: super::Snapshot =
+                super::read_snapshot_in(remote, &self.secret, &commit, self.repo.path()).context(
                     "Could not authenticate incoming history with the local vault passphrase",
                 )?;
             snapshot.collection.validate()?;
@@ -277,18 +292,13 @@ impl Vault {
             Some(review.local) == self.head && self.head == branch_tip(&self.repo)?,
             "Local vault changed; start review again"
         );
-        let (remote, reference) = match &review.source {
-            Source::Vault(path) => (Repository::open_bare(path)?, BRANCH),
+        let remote = Repository::open_bare(match &review.source {
+            Source::Vault(path) => path.as_path(),
             #[cfg(feature = "sync-client")]
-            Source::Tracking => (Repository::open_bare(self.repo.path())?, super::sync::TRACK),
-        };
+            Source::Tracking(_) => self.repo.path(),
+        })?;
         // Hold the source ref stable across the destination's compare-and-swap. Never update it.
-        let mut guard = remote.transaction()?;
-        guard.lock_ref(reference).context("Source vault is busy")?;
-        ensure!(
-            remote.refname_to_id(reference)? == review.incoming,
-            "Source vault changed; start review again"
-        );
+        let _guard = review.lock_source(&remote)?;
         match &review.mode {
             Mode::Current => return Ok(()),
             Mode::FastForward => {

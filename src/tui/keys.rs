@@ -81,6 +81,7 @@ impl App {
         }
         match key.code {
             K::Char('q') => self.quit = true,
+            K::Char(',') => self.open_sync_settings(),
             K::Char('T') => self.next_theme(),
             K::Char('I') => self.modal = Some(Modal::Merge(Box::new(super::merge::Merge::new()))),
             K::Char('?') => self.modal = Some(Modal::help()),

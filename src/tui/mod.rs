@@ -9,6 +9,7 @@ mod labels;
 mod merge;
 mod modal;
 mod mouse;
+mod sync_settings;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -60,12 +61,12 @@ pub fn run(vault: Vault) -> Result<()> {
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new(vault);
-    let mut sync = match app.vault.start_sync() {
+    app.mirror = match app.vault.start_sync() {
         Ok(session) => session,
         Err(e) => { app.notice = format!("Sync disabled: {e:#}"); None }
     };
     while !app.quit {
-        poll_mirror(&mut app, &mut sync);
+        poll_mirror(&mut app);
         let mut underlying = None;
         app.copy_until = app.copy_until.filter(|end| *end > Instant::now());
         let drawn = terminal.draw(|frame| {
@@ -93,11 +94,11 @@ pub fn run(vault: Vault) -> Result<()> {
             if expiry == Some(Duration::ZERO) {
                 break;
             }
-            let mirror_poll = sync.as_ref().map(|_| Duration::from_millis(500));
+            let mirror_poll = app.mirror.as_ref().map(|_| Duration::from_millis(500));
             if let Some(wait) = history_poll.into_iter().chain(expiry).chain(mirror_poll).min()
                 && !event::poll(wait)?
             {
-                if poll_mirror(&mut app, &mut sync) { break; }
+                if poll_mirror(&mut app) { break; }
                 continue;
             }
             if read_input(&mut app, underlying.as_ref().unwrap_or(drawn.buffer))? {
@@ -122,9 +123,9 @@ pub fn run(vault: Vault) -> Result<()> {
     Ok(())
 }
 
-fn poll_mirror(app: &mut App, session: &mut Option<snepit::SyncSession>) -> bool {
+fn poll_mirror(app: &mut App) -> bool {
     if app.modal.is_some() { return false; }
-    let Some(session) = session else { return false; };
+    let Some(session) = &mut app.mirror else { return false; };
     match session.poll(&mut app.vault) {
         Ok(None) => return false,
         Ok(Some(snepit::SyncUpdate::Synced)) => app.after_save("Vault synced"),

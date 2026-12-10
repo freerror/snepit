@@ -1,6 +1,7 @@
 //! The local Git branch is the durable outbox. Network failures never roll back a save.
 //! Only the foreground vault owner moves the local branch, and only at a safe UI boundary.
 mod reconcile;
+mod settings;
 #[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests;
 mod transport;
@@ -9,12 +10,12 @@ use anyhow::{Context, Result, ensure};
 use backon::{BackoffBuilder, ExponentialBuilder};
 use git2::{Oid, Repository};
 use reconcile::{Plan, reconcile};
-use std::{env, path::Path, thread, time::Duration};
+use std::{path::Path, thread, time::Duration};
 use tokio::sync::{oneshot, watch};
 use transport::{Mirror, tracking};
-use zeroize::Zeroizing;
+#[cfg(test)]
+use {std::env, zeroize::Zeroizing};
 
-pub(super) const TRACK: &str = "refs/snepit/mirror";
 #[derive(Clone, PartialEq, Eq)]
 enum State {
     Idle,
@@ -27,6 +28,7 @@ pub enum SyncUpdate {
     Review(MergeReview),
 }
 pub struct SyncSession {
+    track: String,
     rx: watch::Receiver<State>,
     stop: Option<oneshot::Sender<()>>,
     worker: Option<thread::JoinHandle<()>>,
@@ -40,18 +42,8 @@ impl Drop for SyncSession {
     }
 }
 impl Vault {
-    pub fn start_sync(&self) -> Result<Option<SyncSession>> {
-        let Some(path) = env::var_os("SNEPIT_SYNC_VAULT") else {
-            return Ok(None);
-        };
-        if Path::new(&path).canonicalize()? != self.repo.path().canonicalize()? {
-            return Ok(None);
-        }
-        let token = Zeroizing::new(env::var("SNEPIT_SYNC_TOKEN").context("Set SNEPIT_SYNC_TOKEN")?);
-        let mirror = Mirror::new(
-            &env::var("SNEPIT_SYNC_URL").context("Set SNEPIT_SYNC_URL")?,
-            &token,
-        )?;
+    fn spawn_mirror(&self, mirror: Mirror) -> Result<SyncSession> {
+        let track = mirror.track.clone();
         let (path, secret) = (self.repo.path().to_owned(), self.secret.clone());
         let (tx, rx) = watch::channel(State::Idle);
         let (stop, stopped) = oneshot::channel();
@@ -63,14 +55,19 @@ impl Vault {
             .spawn(move || {
                 runtime.block_on(run_until_stopped(&path, &secret, &mirror, &tx, stopped))
             })?;
-        Ok(Some(SyncSession {
+        Ok(SyncSession {
+            track,
             rx,
             stop: Some(stop),
             worker: Some(worker),
-        }))
+        })
     }
 }
 impl SyncSession {
+    pub fn review(&self, vault: &Vault) -> Result<MergeReview> {
+        vault.sync_review(&self.track)
+    }
+
     pub fn poll(&mut self, vault: &mut Vault) -> Result<Option<SyncUpdate>> {
         let state = self.rx.borrow_and_update();
         if !state.has_changed() {
@@ -83,7 +80,7 @@ impl SyncSession {
                     vault.fast_forward(before, plan.local)?;
                 }
                 if plan.conflict {
-                    let review = vault.sync_review()?;
+                    let review = vault.sync_review(&self.track)?;
                     return Ok(Some(SyncUpdate::Review(review)));
                 }
                 Ok(Some(SyncUpdate::Synced))
@@ -157,17 +154,11 @@ async fn cycle(
     {
         return Ok(None);
     }
-    let tracked = tracking(repo)?;
+    let tracked = tracking(repo, &mirror.track)?;
     if let Some(id) = remote {
         mirror.download(repo, secret, id, tracked).await?;
     }
-    if let Some(old) = tracked {
-        let new = remote.context("Mirror was reset; refusing to replace its history")?;
-        ensure!(
-            old == new || repo.graph_descendant_of(new, old)?,
-            "Mirror history was replaced; refusing to sync"
-        );
-    }
+    verify_continuity(repo, tracked, remote)?;
     let plan = reconcile(repo, secret, local, remote)?;
     // An unresolved tip is still mirrored as immutable encrypted history; do not
     // advertise it as the shared head until its conflicts have been reviewed.
@@ -179,8 +170,24 @@ async fn cycle(
         mirror.advance(remote, plan.mirror).await?;
     }
     if tracked != Some(plan.mirror) {
-        repo.reference(TRACK, plan.mirror, true, "Authenticated sync mirror")?;
+        repo.reference(
+            &mirror.track,
+            plan.mirror,
+            true,
+            "Authenticated sync mirror",
+        )?;
     }
     *last = Some((local, plan));
     Ok(Some(State::Ready(local, plan)))
+}
+
+fn verify_continuity(repo: &Repository, tracked: Option<Oid>, remote: Option<Oid>) -> Result<()> {
+    if let Some(old) = tracked {
+        let new = remote.context("Mirror was reset; refusing to replace its history")?;
+        ensure!(
+            old == new || repo.graph_descendant_of(new, old)?,
+            "Mirror history was replaced; refusing to sync"
+        );
+    }
+    Ok(())
 }

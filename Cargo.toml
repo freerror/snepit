@@ -8,7 +8,7 @@ default-run = "snepit"
 [features]
 default = ["tui"]
 server = ["dep:axum", "dep:tokio-postgres", "dep:tokio", "dep:subtle"]
-sync-client = ["dep:backon", "dep:reqwest", "dep:tokio"]
+sync-client = ["dep:backon", "dep:base64", "dep:reqwest", "dep:tokio", "dep:toml", "dep:known-folders"]
 desktop = ["sync-client", "dep:regex", "dep:rfd", "dep:raw-window-handle", "windows-sys/Win32_UI_Accessibility", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_LibraryLoader", "dep:eframe", "dep:egui_extras", "dep:known-folders", "dep:syntect", "dep:toml_parser", "dep:wgpu"]
 tui = ["sync-client", "dep:known-folders", "dep:base64", "dep:clap", "dep:crossterm", "dep:ratatui", "dep:ratatui-textarea", "dep:rpassword"]
 
@@ -61,6 +61,7 @@ similar = "2"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "yaml-load"], optional = true }
 # Syntect's bundled syntax set does not include TOML.
 toml_parser = { version = "1.1", optional = true }
+toml = { version = "1.1", optional = true }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
 uuid = { version = "1", features = ["v4", "serde"] }

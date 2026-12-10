@@ -24,6 +24,7 @@ pub enum Pane {
 pub struct App {
     // Drop (cancel and join) the worker before releasing the vault's session lock.
     pub(super) history_load: HistoryLoad,
+    pub mirror: Option<snepit::SyncSession>,
     pub vault: Vault,
     pub filter: Filter,
     pub project_search: String,
@@ -58,6 +59,7 @@ pub struct App {
 impl App {
     pub fn new(vault: Vault) -> Self {
         let mut app = Self {
+            mirror: None,
             vault,
             filter: Filter::default(),
             project_search: String::new(),

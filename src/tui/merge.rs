@@ -70,7 +70,9 @@ impl Merge {
             }
         } else if key.code == K::Enter {
             let path = self.path.value();
-            self.review = Some(if path.is_empty() { app.vault.sync_review()? } else { app.vault.prepare_merge(Path::new(&path))? });
+            self.review = Some(if path.is_empty() {
+                app.mirror.as_ref().ok_or_else(|| anyhow::anyhow!("No active mirror; open sync settings with ,"))?.review(&app.vault)?
+            } else { app.vault.prepare_merge(Path::new(&path))? });
             app.notice.clear();
         } else {
             self.path.insert(key);

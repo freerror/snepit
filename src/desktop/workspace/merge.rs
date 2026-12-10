@@ -5,7 +5,8 @@ impl Workspace {
     pub fn mirror_enabled(&self) -> bool { self.sync.is_some() }
 
     pub fn review_mirror(&mut self) {
-        match self.vault.sync_review() {
+        let Some(session) = &self.sync else { return; };
+        match session.review(&self.vault) {
             Ok(review) => self.merge = Some(review),
             Err(e) => self.message = format!("Cannot review mirror: {e:#}"),
         }

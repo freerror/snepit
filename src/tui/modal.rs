@@ -204,6 +204,7 @@ impl Preview {
 }
 
 pub enum Modal {
+    SyncSettings(Box<super::sync_settings::Dialog>),
     Merge(Box<super::merge::Merge>),
     Fill(Box<super::fill::Fill>),
     LoadingDeletedSnippets,
@@ -242,6 +243,7 @@ impl Modal {
     pub fn key(&mut self, app: &mut App, key: KeyEvent) -> Result<bool> {
         match self {
             Self::LoadingDeletedSnippets => Ok(key.code == K::Esc),
+            Self::SyncSettings(form) => form.key(app, key),
             Self::Merge(merge) => merge.key(app, key),
             Self::Fill(fill) => fill.key(app, key),
             Self::Editor(editor) => editor.key(app, key),
@@ -271,6 +273,7 @@ impl Modal {
 
     pub fn paste(&mut self, text: &str) -> Result<()> {
         match self {
+            Self::SyncSettings(form) => form.focused().paste(text),
             Self::Merge(merge) => merge.paste(text),
             Self::Fill(fill) => fill.field.paste(text),
             Self::Editor(editor) => editor.paste(text),

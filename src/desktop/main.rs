@@ -172,6 +172,7 @@ impl eframe::App for Desktop {
         if let Some(action) = self.menu.file_action.take() && let Screen::Open(app) = &mut self.screen {
             match action {
                 menu::FileAction::Merge => app.start_merge(frame),
+                menu::FileAction::SyncSettings => app.open_sync_settings(),
                 menu::FileAction::ReviewMirror => app.review_mirror(),
                 menu::FileAction::RecoverSnippet => app.open_recovery(),
             }

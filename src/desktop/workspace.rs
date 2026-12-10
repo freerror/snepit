@@ -5,6 +5,7 @@ use snepit::query::SnippetMarks;
 mod batch;
 mod confirmation;
 mod merge;
+mod sync_settings;
 mod pane_keys;
 mod pages;
 mod projects;
@@ -21,6 +22,7 @@ mod tests;
 
 pub struct Workspace {
     sync: Option<snepit::SyncSession>,
+    sync_dialog: Option<sync_settings::Dialog>,
     vault: Vault,
     merge: Option<snepit::MergeReview>,
     filter: Filter,
@@ -56,7 +58,7 @@ impl Workspace {
         let (sync, message) = match vault.start_sync() {
             Ok(sync) => (sync, String::new()), Err(e) => (None, format!("Sync disabled: {e:#}")),
         };
-        Self { #[cfg(windows)] type_request: None, sync, vault, merge: None, browser: Browser::default(), snippet_pages: Default::default(), project_pages: Default::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
+        Self { #[cfg(windows)] type_request: None, sync, sync_dialog: None, vault, merge: None, browser: Browser::default(), snippet_pages: Default::default(), project_pages: Default::default(), filter: Filter::default(), projects: String::new(), tags: String::new(), selected: None, marks: SnippetMarks::default(), mark_scope: None, snippet_move: None, recovery: None,
             pane: Pane::Snippets, nav: Nav::Context(None), pending_g: false, scroll_cursor: false, widget_had_focus: false, focus_title: false, editor: None, context_editor: None, fill: None, confirmation: None, project_dialog: None, message, history: History::default() }
     }
 
@@ -201,7 +203,7 @@ impl Workspace {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
             if self.can_start_action() { self.poll_mirror(); }
         }
-        self.workspace(ctx);
+        if !self.show_sync_settings(ctx) { self.workspace(ctx); }
         self.widget_had_focus = ctx.wants_keyboard_input();
     }
 
@@ -428,7 +430,7 @@ impl Workspace {
     }
 
     pub fn can_start_action(&self) -> bool {
-        self.merge.is_none() && self.editor.is_none() && self.context_editor.is_none()
+        self.sync_dialog.is_none() && self.merge.is_none() && self.editor.is_none() && self.context_editor.is_none()
             && self.fill.is_none() && self.project_dialog.is_none() && self.snippet_move.is_none()
             && !self.confirmation_open() && !self.history.modal_open()
     }

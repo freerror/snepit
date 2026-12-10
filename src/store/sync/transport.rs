@@ -1,4 +1,4 @@
-use super::{TRACK, branch_tip, read_snapshot};
+use super::{branch_tip, read_snapshot};
 use crate::sync_wire::{Advance, MAX_PACKET, Packet, encode, full_oid};
 use anyhow::{Context, Result, ensure};
 use git2::{Oid, Repository};
@@ -7,6 +7,7 @@ use std::{collections::HashSet, time::Duration};
 
 pub(super) struct Mirror {
     base: Url,
+    pub(super) track: String,
     http: Client,
 }
 impl Mirror {
@@ -43,8 +44,14 @@ impl Mirror {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .build()?;
-        Ok(Self { base, http })
+        let id = Oid::hash_object(git2::ObjectType::Blob, base.as_str().as_bytes())?;
+        Ok(Self {
+            base,
+            http,
+            track: format!("refs/snepit/mirrors/{id}"),
+        })
     }
+
     pub async fn head(&self) -> Result<Option<Oid>> {
         let response = self
             .http
@@ -166,8 +173,8 @@ async fn limited(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8
     Ok(body)
 }
 
-pub(super) fn tracking(repo: &Repository) -> Result<Option<Oid>> {
-    match repo.refname_to_id(TRACK) {
+pub(super) fn tracking(repo: &Repository, name: &str) -> Result<Option<Oid>> {
+    match repo.refname_to_id(name) {
         Ok(id) => Ok(Some(id)),
         Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
         Err(e) => Err(e.into()),

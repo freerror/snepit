@@ -52,6 +52,30 @@ fn open(path: &Path) -> Result<App> {
 }
 
 #[test]
+fn sync_settings_mask_token_and_allow_cancel_after_invalid_input() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Vault::init(&temp.path().join("vault.git"), fixture_key())?);
+    press(&mut app, ",");
+    app.paste("https://previous.example.com");
+    app.key(KeyEvent::new(K::Char('a'), M::CONTROL));
+    app.paste("http://example.com");
+    let Some(Modal::SyncSettings(form)) = &app.modal else { panic!("expected settings") };
+    assert_eq!(form.fields[0].value(), "http://example.com");
+    key(&mut app, K::Tab);
+    app.paste("sensitive-example-token");
+    let mut screen = Terminal::new(TestBackend::new(80, 24))?;
+    screen.draw(|f| view::draw(f, &mut app))?;
+    let text: String = screen.backend().buffer().content.iter().map(|c| c.symbol()).collect();
+    assert!(text.contains("Bearer token") && text.contains("•••"));
+    assert!(!text.contains("sensitive-example-token"));
+    app.key(KeyEvent::new(K::Char('s'), M::CONTROL));
+    assert!(app.notice.contains("HTTPS") && app.modal.is_some());
+    key(&mut app, K::Esc);
+    assert!(app.modal.is_none() && app.mirror.is_none());
+    Ok(())
+}
+
+#[test]
 fn merge_review_keys_require_explicit_apply() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("local.git");

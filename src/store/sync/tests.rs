@@ -79,6 +79,35 @@ fn change(v: &mut Vault, base_id: Id, body: &str, title: Option<&str>) -> Result
 }
 
 #[test]
+fn switching_endpoints_preserves_each_mirrors_authenticated_history() -> Result<()> {
+    let copies = Copies::new()?;
+    let vault = &copies.a;
+    let repo = &vault.repo;
+    let token = "x".repeat(32);
+    let a = Mirror::new("https://a.example.com", &token)?;
+    let b = Mirror::new("https://b.example.com", &token)?;
+    let tip = vault.head.unwrap();
+    repo.reference("refs/snepit/mirror", tip, true, "unassigned legacy tip")?;
+    verify_continuity(repo, tracking(repo, &b.track)?, None)?;
+    assert!(
+        vault.sync_review(&b.track).is_err(),
+        "must not review A's head on B"
+    );
+    repo.reference(&b.track, tip, true, "first publication to B")?;
+    let review = vault.sync_review(&b.track)?;
+    let worker = git2::Repository::open_bare(repo.path())?;
+    let guard = review.lock_source(repo)?;
+    assert!(worker.transaction()?.lock_ref(&b.track).is_err());
+    drop(guard);
+    worker.transaction()?.lock_ref(&b.track)?;
+    assert!(vault.sync_review(&a.track).is_err());
+    repo.reference(&a.track, tip, true, "authenticated A")?;
+    assert!(vault.sync_review(&a.track).is_ok());
+    assert!(verify_continuity(repo, tracking(repo, &a.track)?, None).is_err());
+    Ok(())
+}
+
+#[test]
 fn revision_transfer_rejects_tampering_and_exposes_no_snippet_text() -> Result<()> {
     let Copies {
         mut a,
@@ -144,8 +173,9 @@ fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()>
     let snapshot = read_snapshot(&a.repo, &a.secret, &a.repo.find_commit(plan.mirror)?)?;
     assert!(snapshot.collection.scratch.is_empty());
     a.fast_forward(before, plan.local)?;
-    a.repo.reference(TRACK, plan.mirror, true, "test")?;
-    let mut review = a.sync_review()?;
+    let track = "refs/snepit/mirrors/test";
+    a.repo.reference(track, plan.mirror, true, "test")?;
+    let mut review = a.sync_review(track)?;
     assert_eq!(review.remaining(), 1);
     review.choose(false);
     a.apply_merge(&review)?;
@@ -267,8 +297,9 @@ fn check_partial_sync_history(legacy: bool) -> Result<()> {
             }
         }
     }
-    a.repo.reference(TRACK, plan.mirror, true, "test")?;
-    let mut review = a.sync_review()?;
+    let track = "refs/snepit/mirrors/test";
+    a.repo.reference(track, plan.mirror, true, "test")?;
+    let mut review = a.sync_review(track)?;
     assert_eq!(review.remaining(), 1);
     review.choose(false);
     a.apply_merge(&review)?;
@@ -493,6 +524,7 @@ async fn sync_once(vault: &mut Vault, mirror: &Mirror) -> Result<Option<MergeRev
     let (tx, rx) = watch::channel(State::Idle);
     tx.send_replace(state);
     let mut session = SyncSession {
+        track: mirror.track.clone(),
         rx,
         stop: None,
         worker: None,

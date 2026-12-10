@@ -19,6 +19,10 @@ pub fn draw(frame: &mut Frame<'_>, modal: &mut Modal, body: Rect, pointer: &mut 
         vertical: 0,
     });
     match modal {
+        Modal::SyncSettings(form) => {
+            form.draw(frame, centered(area, 13));
+            for field in &form.fields { pointer.register(field.rect); }
+        }
         Modal::Merge(merge) => merge.draw(frame, area),
         Modal::LoadingDeletedSnippets => {
             let rect = centered(area, 3);

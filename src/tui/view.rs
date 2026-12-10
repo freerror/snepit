@@ -37,7 +37,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_header(frame, app, header);
     draw_body(frame, app, body);
     let footer_text = format!(
-        "{}\n? help  •  T theme  •  a {}  •  w projects  •  / search  •  q quit",
+        "{}\n? help  •  , sync settings  •  a {}  •  w projects  •  / search  •  q quit",
         line(&app.notice),
         if app.focused_project().is_some() {
             "add subproject"

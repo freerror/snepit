@@ -157,6 +157,7 @@ impl App {
     fn point_at(&mut self, pos: Position, region: Rect) {
         if let Some(modal) = &mut self.modal {
             match modal {
+                Modal::SyncSettings(form) => form.point_at(pos),
                 Modal::Fill(fill) => fill.field.point_at(pos),
                 Modal::Editor(editor) => editor.point_at(pos),
                 Modal::Prompt(_, field) => field.point_at(pos),

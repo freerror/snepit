@@ -14,8 +14,7 @@ mod tui;
                   To back up your history, copy the entire vault directory with snepit closed.\n\
                   A lost passphrase cannot be recovered.\n\
                   Optional mirror (desktop and terminal): start instances from copies of the same vault.\n\
-                  Set SNEPIT_SYNC_VAULT to the local vault path, SNEPIT_SYNC_URL to the HTTPS service URL,\n\
-                  and SNEPIT_SYNC_TOKEN to its bearer token. Unset SNEPIT_SYNC_VAULT to work local-only."
+                  Press , for sync settings (Desktop: File > Sync settings). Disconnect returns to local-only mode."
 )]
 struct Cli {
     /// Override the default vault (%LOCALAPPDATA%\Snepit\vault.git on Windows; $XDG_DATA_HOME/snepit/vault.git on Unix).
