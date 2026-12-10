@@ -28,7 +28,12 @@ for ((i=0; i<${#queue[@]}; i++)); do
         fi
     done <<< "$imports"
 done
+font_dir=assets/fonts/IosevkaTermSlab
 bsdtar -cf "$stage/package.zip" --format zip -C "$stage" "${queue[@]}" \
-    -C "$PWD" assets/fonts/IosevkaTermSlab/{LICENSE,README}.md
+    -C "$PWD" "$font_dir/LICENSE.md" "$font_dir/README.md"
+# Check the distributable itself before replacing the previous package.
+expected=$(sha256sum < "$font_dir/LICENSE.md")
+packaged=$(bsdtar -xOf "$stage/package.zip" "$font_dir/LICENSE.md" | sha256sum)
+[[ $packaged == "$expected" ]] || { echo 'Packaged Iosevka license differs from source.' >&2; exit 1; }
 mv -f "$stage/package.zip" target/snepit-windows-x64.zip
 printf 'Packaged target/snepit-windows-x64.zip\n'
