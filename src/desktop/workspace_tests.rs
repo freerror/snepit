@@ -58,7 +58,48 @@ fn click_frames(
     button: PointerButton,
     mut render: impl FnMut(Vec<Event>) -> FullOutput,
 ) -> FullOutput {
-    let pos = render(vec![])
+    let pos = text_center(&render(vec![]), label, n);
+    render(vec![Event::PointerMoved(pos), pointer(pos, button, true)]);
+    render(vec![pointer(pos, button, false)])
+}
+
+fn pointer(pos: egui::Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn key_press(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        modifiers: Modifiers::NONE,
+        pressed: true,
+        repeat: false,
+    }
+}
+
+fn tab_to(ctx: &Context, app: &mut Workspace, label: &str) {
+    let pos = text_center(&frame(ctx, app, vec![]), label, 0);
+    let layer = ctx.layer_id_at(pos).unwrap();
+    for _ in 0..64 {
+        frame(ctx, app, vec![key_press(Key::Tab)]);
+        if ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|r| r.layer_id == layer && r.rect.contains(pos))
+        {
+            return;
+        }
+    }
+    panic!("could not Tab to {label}");
+}
+
+fn text_center(frame: &FullOutput, label: &str, n: usize) -> egui::Pos2 {
+    frame
         .shapes
         .iter()
         .filter_map(|s| match &s.shape {
@@ -68,15 +109,7 @@ fn click_frames(
             _ => None,
         })
         .nth(n)
-        .unwrap_or_else(|| panic!("missing {label} #{n}"));
-    let event = |pressed| Event::PointerButton {
-        pos,
-        button,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
-    render(vec![Event::PointerMoved(pos), event(true)]);
-    render(vec![event(false)])
+        .unwrap_or_else(|| panic!("missing {label} #{n}"))
 }
 
 fn vault_fixture() -> Result<(tempfile::TempDir, Vault)> {
@@ -799,10 +832,12 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
         });
         Ok(())
     })?;
-    vault.update(|c| {
-        c.snippets.get_mut(&target).unwrap().body = "current".into();
-        Ok(())
-    })?;
+    for body in ["middle", "current"] {
+        vault.update(|c| {
+            c.snippets.get_mut(&target).unwrap().body = body.into();
+            Ok(())
+        })?;
+    }
     let mut app = Workspace::new(vault);
     let ctx = Context::default();
     click(&ctx, &mut app, "Second", Secondary);
@@ -824,13 +859,98 @@ fn context_actions_use_the_clicked_snippet_and_revision() -> Result<()> {
     click(&ctx, &mut app, "Archive snippet [Y]", Primary);
     assert!(app.vault.collection().snippets[&target].archived);
     app.filter.archived = true;
-    let rev = app.vault.history(target)?.pop().unwrap();
-    let label = snepit::revision_labels::version_label(&rev);
+    let history = app.vault.history(target)?;
+    let middle = history
+        .iter()
+        .filter(|r| r.action == "Updated")
+        .nth(1)
+        .unwrap();
+    let pos = text_center(&frame(&ctx, &mut app, vec![]), "Find revision (/)", 0);
+    // Input can be batched: the field both gains and loses focus this frame.
+    let filtered = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(pos),
+            pointer(pos, Primary, true),
+            pointer(pos, Primary, false),
+            key_press(Key::U),
+            Event::Text("updated".into()),
+            key_press(Key::Enter),
+        ],
+    );
+    assert!(!app.history.modal_open());
+    assert!(
+        app.vault.collection().snippets[&target].archived,
+        "typing u must not undo the archive"
+    );
+    let latest = snepit::revision_labels::version_label(&history[0]);
+    assert!(
+        !filtered
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == latest))
+    );
+    let label = snepit::revision_labels::version_label(middle);
+    for simultaneous in [true, false] {
+        if simultaneous {
+            let pos = text_center(&frame(&ctx, &mut app, vec![]), &label, 0);
+            frame(
+                &ctx,
+                &mut app,
+                vec![
+                    Event::PointerMoved(pos),
+                    pointer(pos, Secondary, true),
+                    pointer(pos, Secondary, false),
+                    key_press(Key::X),
+                ],
+            );
+        } else {
+            click(&ctx, &mut app, &label, Secondary);
+            tab_to(&ctx, &mut app, "Preview [Enter/v]");
+            frame(&ctx, &mut app, vec![key_press(Key::X)]);
+        }
+        let compared = frame(&ctx, &mut app, vec![]);
+        assert!(compared.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text.contains("-middle") && t.galley.job.text.contains("+current"))), "simultaneous click and shortcut: {simultaneous}");
+        click(&ctx, &mut app, "Close [Esc]", Primary);
+    }
     click(&ctx, &mut app, &label, Secondary);
     click(&ctx, &mut app, "Restore [Shift+R]", Primary);
     assert_eq!(app.vault.collection().snippets[&target].body, "current");
     click(&ctx, &mut app, "Restore content [Y]", Primary);
-    assert_eq!(app.vault.collection().snippets[&target].body, "earlier");
+    assert_eq!(app.vault.collection().snippets[&target].body, "middle");
+    Ok(())
+}
+
+#[test]
+fn sidebar_menu_leaves_typing_to_focused_revision_search() -> Result<()> {
+    let (_temp, mut vault) = vault_fixture()?;
+    let mut id = 0;
+    vault.update(|c| {
+        id = c.add_snippet(Snippet {
+            title: "First".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    vault.history(id)?; // Warm the history index before exercising keyboard focus.
+    let mut app = Workspace::new(vault);
+    let ctx = Context::default();
+    click(&ctx, &mut app, "All contexts", PointerButton::Secondary);
+    tab_to(&ctx, &mut app, "Find revision (/)");
+    assert!(ctx.is_context_menu_open());
+    let typed = frame(
+        &ctx,
+        &mut app,
+        vec![key_press(Key::A), Event::Text("a".into())],
+    );
+    assert!(app.context_editor.is_none());
+    assert!(
+        typed
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "a"))
+    );
     Ok(())
 }
 

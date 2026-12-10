@@ -213,10 +213,18 @@ impl Menu {
 #[path = "menu_tests.rs"]
 mod tests;
 
+/// A menu may take shortcuts from its own buttons, not from a focused field in another panel.
+pub fn menu_owns_keys(ui: &Ui) -> bool {
+    ui.memory(|m| m.focused()).is_none_or(|id| {
+        ui.ctx().read_response(id).is_some_and(|r| r.layer_id == ui.layer_id())
+    })
+}
+
 /// Context-menu shortcuts act on the row that owns the open menu.
 pub fn command(ui: &mut Ui, label: &str, modifiers: egui::Modifiers, key: egui::Key) -> bool {
     let activated = ui.button(label).clicked()
         || (ui.is_enabled()
+            && menu_owns_keys(ui)
             && ui.input_mut(|i| i.modifiers == modifiers && i.consume_key(modifiers, key)));
     if activated {
         ui.close_menu();

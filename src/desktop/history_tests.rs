@@ -25,6 +25,10 @@ impl Screen {
     }
 
     fn frame(&mut self, key: Option<(Modifiers, Key)>) -> egui::FullOutput {
+        self.input(key, None)
+    }
+
+    fn input(&mut self, key: Option<(Modifiers, Key)>, text: Option<&str>) -> egui::FullOutput {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -41,6 +45,9 @@ impl Screen {
                 pressed: true,
                 repeat: false,
             });
+        }
+        if let Some(text) = text {
+            input.events.push(egui::Event::Text(text.into()));
         }
         self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -165,6 +172,16 @@ fn revisions_load_on_selection_and_restore_only_on_confirmation() -> Result<()> 
     assert_eq!(screen.history.entries.len(), 2);
     screen.frame(Some((Modifiers::NONE, Key::J)));
     assert_eq!(screen.history.cursor, 1);
+    screen.frame(Some((Modifiers::NONE, Key::Slash)));
+    screen.frame(Some((Modifiers::NONE, Key::Escape)));
+    assert!(!screen.ctx.wants_keyboard_input());
+    screen.frame(Some((Modifiers::NONE, Key::Slash)));
+    // Shift+R is text here. Only the older “Captured” row matches R.
+    screen.input(Some((Modifiers::SHIFT, Key::R)), Some("R"));
+    assert_eq!(screen.history.query, "R");
+    assert_eq!(screen.history.cursor, 0);
+    assert!(!screen.history.modal_open());
+    screen.frame(Some((Modifiers::NONE, Key::Enter))); // End search, don't preview.
     assert!(!screen.history.modal_open());
     screen.frame(Some((Modifiers::NONE, Key::V)));
     let source = format!("old {{% include \"{other}\" %}}\n");

@@ -1,7 +1,7 @@
 use super::{
     code,
     confirm::{self, Accent, Decision, Prompt},
-    menu::command,
+    menu::menu_owns_keys,
     navigation::{navigate, pressed},
     rows,
 };
@@ -146,10 +146,15 @@ impl History {
             ui.label("Loading revisions…");
             return Ok(());
         }
-        self.list(ui, vault, id, focused)
+        let keys = self.search(ui, focused);
+        if let Some((revision, action)) = self.list(ui, keys) {
+            self.dialog = Some(dialog(vault, id, revision, action)?);
+        }
+        Ok(())
     }
 
-    fn list(&mut self, ui: &mut egui::Ui, vault: &Vault, id: Id, focused: bool) -> Result<()> {
+    /// A frame that enters, edits or leaves search belongs to the text field.
+    fn search(&mut self, ui: &mut egui::Ui, focused: bool) -> bool {
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.query)
                 .desired_width(f32::INFINITY)
@@ -158,42 +163,48 @@ impl History {
         if search.changed() {
             self.cursor = 0;
         }
-        if search.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-            search.surrender_focus();
+        if search.changed() || search.interact_pointer_pos().is_some() {
+            // A click, text and Enter can arrive together, leaving no focused widget
+            // by the time the workspace checks its own shortcuts.
+            ui.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Key { pressed: true, .. }))
+            });
+            return false;
         }
-        let keys = focused
+        let ctx = ui.ctx();
+        let menu = ctx.is_context_menu_open();
+        let keys = !search.lost_focus()
             && !self.modal_open()
-            && !ui.ctx().is_context_menu_open()
             && !ui.memory(|m| m.any_popup_open())
-            && !search.lost_focus()
-            && !ui.ctx().wants_keyboard_input();
-        if keys && pressed(ui.ctx(), Modifiers::NONE, Key::Slash) {
+            && (menu || focused && !ctx.wants_keyboard_input());
+        if keys && !menu && pressed(ctx, Modifiers::NONE, Key::Slash) {
             search.request_focus();
+            return false;
         }
+        keys
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui, keys: bool) -> Option<(&Revision, Action)> {
         let matches: Vec<_> = self
             .entries
             .iter()
             .filter(|(label, _)| fuzzy(&self.query, label))
             .collect();
-        if matches.is_empty() {
+        let Some(last) = matches.len().checked_sub(1) else {
             ui.weak("No matching revisions.");
-            return Ok(());
-        }
+            return None;
+        };
         ui.weak("↑/k  ↓/j select · gg/G first/last · h/Esc back");
         let old = self.cursor;
-        if keys {
-            self.cursor = navigate(
-                ui.ctx(),
-                self.cursor,
-                matches.len() - 1,
-                &mut self.pending_g,
-            );
+        let mut list_keys = keys && !ui.ctx().is_context_menu_open();
+        if list_keys {
+            self.cursor = navigate(ui.ctx(), old, last, &mut self.pending_g);
         } else {
             self.pending_g = false;
         }
-        self.cursor = self.cursor.min(matches.len() - 1);
+        self.cursor = self.cursor.min(last);
         let mut action = None;
-        let mut menu_open = false;
         for (index, (label, _)) in matches.iter().enumerate() {
             let response = rows::row(ui, index == self.cursor, label, None);
             if index == self.cursor && old != self.cursor {
@@ -203,22 +214,16 @@ impl History {
                 response.surrender_focus();
                 self.cursor = index;
             }
-            menu_open |= response
-                .context_menu(|ui| {
-                    if let Some(chosen) = revision_menu(ui) {
-                        self.cursor = index;
-                        action = Some(chosen);
-                    }
-                })
-                .is_some();
+            response.context_menu(|ui| {
+                list_keys = false;
+                self.cursor = index;
+                action = revision_menu(ui, keys);
+            });
         }
-        if keys && !menu_open && action.is_none() {
+        if list_keys {
             action = revision_key(ui.ctx());
         }
-        if let Some(action) = action {
-            self.dialog = Some(dialog(vault, id, &matches[self.cursor].1, action)?);
-        }
-        Ok(())
+        action.map(|kind| (&matches[self.cursor].1, kind))
     }
 
     pub fn show_dialog(&mut self, ctx: &egui::Context, vault: &mut Vault) -> Result<bool> {
@@ -263,43 +268,36 @@ impl History {
     }
 }
 
-const REVISION_ACTIONS: [(Action, &str, Modifiers, Key); 3] = [
-    (
-        Action::Preview,
-        "Preview [Enter/v]",
-        Modifiers::NONE,
-        Key::V,
-    ),
-    (Action::Compare, "Compare [x]", Modifiers::NONE, Key::X),
-    (
-        Action::Restore,
-        "Restore [Shift+R]",
-        Modifiers::SHIFT,
-        Key::R,
-    ),
-];
-
-fn revision_menu(ui: &mut egui::Ui) -> Option<Action> {
-    let mut action = None;
-    for (kind, label, mods, key) in REVISION_ACTIONS {
-        if command(ui, label, mods, key) {
-            action = Some(kind);
+fn revision_menu(ui: &mut egui::Ui, keys: bool) -> Option<Action> {
+    for (kind, label) in [
+        (Action::Preview, "Preview [Enter/v]"),
+        (Action::Compare, "Compare [x]"),
+        (Action::Restore, "Restore [Shift+R]"),
+    ] {
+        if ui.button(label).clicked() {
+            ui.close_menu();
+            return Some(kind);
         }
     }
-    if pressed(ui.ctx(), Modifiers::NONE, Key::Enter) {
+    if keys
+        && menu_owns_keys(ui)
+        && let Some(kind) = revision_key(ui.ctx())
+    {
         ui.close_menu();
-        action = Some(Action::Preview);
+        return Some(kind);
     }
-    action
+    None
 }
 
 fn revision_key(ctx: &egui::Context) -> Option<Action> {
-    if pressed(ctx, Modifiers::NONE, Key::Enter) {
-        return Some(Action::Preview);
-    }
-    REVISION_ACTIONS
-        .into_iter()
-        .find_map(|(kind, _, mods, key)| pressed(ctx, mods, key).then_some(kind))
+    [
+        (Modifiers::NONE, Key::Enter, Action::Preview),
+        (Modifiers::NONE, Key::V, Action::Preview),
+        (Modifiers::NONE, Key::X, Action::Compare),
+        (Modifiers::SHIFT, Key::R, Action::Restore),
+    ]
+    .into_iter()
+    .find_map(|(mods, key, action)| pressed(ctx, mods, key).then_some(action))
 }
 
 fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<Dialog> {
@@ -307,37 +305,32 @@ fn dialog(vault: &Vault, id: Id, revision: &Revision, action: Action) -> Result<
         return Ok(Dialog::Restore(revision.clone()));
     }
     let old = vault.version(revision)?;
-    if matches!(action, Action::Preview) {
-        return Ok(Dialog::Content(Viewer {
-            caption: "Revision preview",
-            revision: version_label(revision),
-            language: code::snippet_language(&old),
-            copy: CopyMode::for_snippet(id, &old),
-            title: old.title,
-            body: old.body,
-            error: None,
-        }));
-    }
-    let current = vault
-        .collection()
-        .snippets
-        .get(&id)
-        .context("Snippet no longer exists")?;
-    let body = if current.body == old.body {
-        "No content differences.".into()
-    } else {
-        TextDiff::from_lines(&old.body, &current.body)
-            .unified_diff()
-            .header("selected revision", "current content")
-            .to_string()
-    };
-    Ok(Dialog::Content(Viewer {
-        caption: "Revision compared with current content",
-        title: old.title,
+    let mut viewer = Viewer {
+        caption: "Revision preview",
         revision: version_label(revision),
-        language: code::PLAIN,
-        copy: CopyMode::Literal,
-        body,
+        language: code::snippet_language(&old),
+        copy: CopyMode::for_snippet(id, &old),
+        title: old.title,
+        body: old.body,
         error: None,
-    }))
+    };
+    if matches!(action, Action::Compare) {
+        let current = vault
+            .collection()
+            .snippets
+            .get(&id)
+            .context("Snippet no longer exists")?;
+        viewer.caption = "Revision compared with current content";
+        viewer.language = code::PLAIN;
+        viewer.copy = CopyMode::Literal;
+        viewer.body = if current.body == viewer.body {
+            "No content differences.".into()
+        } else {
+            TextDiff::from_lines(&viewer.body, &current.body)
+                .unified_diff()
+                .header("selected revision", "current content")
+                .to_string()
+        };
+    }
+    Ok(Dialog::Content(viewer))
 }
