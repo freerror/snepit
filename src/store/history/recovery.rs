@@ -1,4 +1,4 @@
-use super::{Activity, SnippetHistory, Vault, read_snapshot};
+use super::{Vault, read_snapshot};
 use crate::model::{Id, Snippet};
 use anyhow::{Context, Result, ensure};
 use git2::Oid;
@@ -21,13 +21,6 @@ impl SnippetRecovery {
     }
 }
 
-impl SnippetHistory {
-    fn deletion(&self) -> Option<&str> {
-        let entry = self.entries.last()?;
-        matches!(entry.activity, Activity::Deleted).then_some(entry.hash.as_str())
-    }
-}
-
 impl Vault {
     /// `None` means the encrypted history index still needs to be loaded.
     pub fn cached_deleted_snippets(&self) -> Option<impl Iterator<Item = (Id, &str)>> {
@@ -37,7 +30,10 @@ impl Vault {
                 .snippets
                 .iter()
                 .filter_map(|(&id, history)| {
-                    history.deletion().map(|_| (id, history.title.as_str()))
+                    history
+                        .deleted_at
+                        .as_ref()
+                        .map(|_| (id, history.title.as_str()))
                 }),
         )
     }
@@ -52,7 +48,7 @@ impl Vault {
             .history_index()?
             .snippets
             .get(&id)
-            .and_then(SnippetHistory::deletion)
+            .and_then(|history| history.deleted_at.as_deref())
             .context("No such deleted snippet")?;
         let item = {
             let parent = self.repo.find_commit(Oid::from_str(hash)?)?.parent(0)?;

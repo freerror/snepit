@@ -1,9 +1,10 @@
+mod graph;
 mod recovery;
 pub use recovery::SnippetRecovery;
 
 use super::{Snapshot, Vault, read_snapshot, sql};
 use crate::model::{Collection, Id};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use git2::{Oid, Repository};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use std::{collections::BTreeMap, fs, io::Write, path::PathBuf};
@@ -72,22 +73,26 @@ impl Revision {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     hash: String,
     timestamp: i64,
     activity: Activity,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct SnippetHistory {
     title: String,
     entries: Vec<Entry>,
+    // Recovery uses the selected parent's deletion, not the last row displayed.
+    deleted_at: Option<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Index {
-    head: String,
+    // A legacy `head` checkpoint indexed only first parents, even at the same tip.
+    dag_head: String,
+    sync_anchor: bool,
     // Oldest first, allowing constant-growth appends to each snippet's history.
     snippets: BTreeMap<Id, SnippetHistory>,
     #[serde(skip)]
@@ -107,9 +112,11 @@ impl Index {
     }
 
     fn record(&mut self, id: Oid, timestamp: i64, snapshot: &Snapshot) {
-        self.head = id.to_string();
+        self.dag_head = id.to_string();
+        self.sync_anchor = snapshot.sync_anchor;
         for (&snippet, &activity) in &snapshot.activity {
             let history = self.snippets.entry(snippet).or_default();
+            history.deleted_at = matches!(activity, Activity::Deleted).then(|| id.to_string());
             if let Some(item) = snapshot.collection.snippets.get(&snippet) {
                 history.title.clone_from(&item.title);
             }
@@ -141,36 +148,7 @@ impl Index {
         head: Oid,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self> {
-        let checkpoint = Self::load(repo, secret);
-        let base = checkpoint
-            .as_ref()
-            .and_then(|index| Oid::from_str(&index.head).ok());
-        let mut pending = Vec::new();
-        let mut cursor = Some(head);
-        let mut index = loop {
-            ensure!(!cancelled(), "History load cancelled");
-            let Some(id) = cursor else {
-                break Self::default();
-            };
-            if Some(id) == base
-                && let Some(checkpoint) = checkpoint
-            {
-                break checkpoint;
-            }
-            pending.push(id);
-            cursor = repo.find_commit(id)?.parent_ids().next();
-        };
-        if !pending.is_empty() {
-            // Replay oldest first: a deletion retains the last live title.
-            for id in pending.into_iter().rev() {
-                ensure!(!cancelled(), "History load cancelled");
-                let commit = repo.find_commit(id)?;
-                let snapshot = read_snapshot(repo, secret, &commit)?;
-                index.record(id, commit.time().seconds(), &snapshot);
-            }
-            index.cache(repo, secret);
-        }
-        Ok(index)
+        graph::replay(repo, secret, head, Self::load(repo, secret), cancelled)
     }
 
     fn revisions(&self, snippet: Id) -> Result<Vec<Revision>> {

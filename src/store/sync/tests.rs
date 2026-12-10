@@ -139,6 +139,57 @@ fn conflict_keeps_both_versions_and_advances_independent_changes() -> Result<()>
 }
 
 #[test]
+fn unrelated_conflict_keeps_original_capture_and_edit_after_partial_sync() -> Result<()> {
+    let Copies { mut a, mut b, _dir } = Copies::new()?;
+    let local = change(&mut a, "local conflict", None)?;
+    change(&mut b, "remote conflict", None)?;
+    b.update(|c| {
+        c.add_snippet(Snippet {
+            title: "independent".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    let capture = b.head.unwrap();
+    b.update(|c| {
+        c.snippets.get_mut(&2).unwrap().body = "edited".into();
+        Ok(())
+    })?;
+    let edit = b.head.unwrap();
+    b.update(|c| {
+        c.add_snippet(Snippet {
+            title: "retired".into(),
+            body: "recover me".into(),
+            ..Default::default()
+        });
+        Ok(())
+    })?;
+    b.delete_snippets(&[3])?;
+    let deletion = b.head.unwrap();
+    a.prepare_merge(b.repo.path())?;
+    let plan = reconcile(&a.repo, &a.secret, local, Some(deletion))?;
+    assert!(plan.conflict);
+    a.fast_forward(local, plan.local)?;
+    assert_eq!(a.collection().snippets[&2].body, "edited");
+    a.repo.reference(TRACK, plan.mirror, true, "test")?;
+    let mut review = a.sync_review()?;
+    assert_eq!(review.remaining(), 1);
+    review.choose(false);
+    a.apply_merge(&review)?;
+    let review = b.prepare_merge(a.repo.path())?;
+    b.apply_merge(&review)?;
+    for v in [&mut a, &mut b] {
+        assert_eq!(v.history(3)?[0].commit, deletion);
+        v.recover_snippet(3)?;
+        assert_eq!(v.collection().snippets[&3].body, "recover me");
+        let history = v.history(2)?;
+        assert_eq!(history.last().unwrap().commit, capture);
+        assert!(history.iter().any(|r| r.commit == edit));
+    }
+    Ok(())
+}
+
+#[test]
 fn partial_sync_cannot_hide_an_id_collision_from_a_later_template() -> Result<()> {
     let Copies { mut a, mut b, _dir } = Copies::new()?;
     for (vault, body, scratch) in [(&mut a, "local", ""), (&mut b, "incoming", "independent")] {

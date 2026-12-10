@@ -295,7 +295,11 @@ impl Vault {
                 self.fast_forward(review.local, review.incoming)?;
             }
             Mode::Diverged(fields) => {
-                self.save(fields.collection()?, None, Some(review.incoming))?;
+                self.save(
+                    fields.collection()?,
+                    None,
+                    Some((review.incoming, fields.whole_incoming)),
+                )?;
             }
         }
         self.session = Default::default();

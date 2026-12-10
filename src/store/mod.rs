@@ -35,6 +35,11 @@ struct Snapshot {
     parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merged_parent: Option<String>,
+    // Whole-state selection disambiguates independently allocated (even deleted) IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    whole_incoming: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sync_anchor: bool,
     #[serde(deserialize_with = "read_activity")]
     activity: ActivityMap,
 }
@@ -200,7 +205,7 @@ impl Vault {
         &mut self,
         mut collection: Collection,
         restored: Option<Id>,
-        merged: Option<Oid>,
+        merged: Option<(Oid, Option<bool>)>,
     ) -> Result<Collection> {
         collection.validate()?;
         let signer = Signature::now("snepit", "vault@localhost")?;
@@ -209,7 +214,9 @@ impl Vault {
         let next = Snapshot {
             collection,
             parent: parent_hash(self.head),
-            merged_parent: parent_hash(merged),
+            merged_parent: parent_hash(merged.map(|(oid, _)| oid)),
+            whole_incoming: merged.and_then(|(_, choice)| choice),
+            sync_anchor: false,
             activity,
         };
         let mut tx = self.repo.transaction()?;
@@ -222,7 +229,7 @@ impl Vault {
         let bytes = sql::seal(self.repo.path(), &self.secret, &next)?;
         let id = write_commit(
             &self.repo,
-            self.head.into_iter().chain(merged),
+            self.head.into_iter().chain(merged.map(|(oid, _)| oid)),
             &bytes,
             &signer,
         )?;
@@ -230,7 +237,10 @@ impl Vault {
         tx.commit()?;
         self.head = Some(id);
         let previous = std::mem::replace(&mut self.snapshot, next);
-        if let Some(index) = self.index.get_mut()
+        if merged.is_some() {
+            // A one-commit append would skip activity introduced by the second parent.
+            self.index.take();
+        } else if let Some(index) = self.index.get_mut()
             && index.append(id, signer.when().seconds(), &self.snapshot)
         {
             index.cache(&self.repo, &self.secret);

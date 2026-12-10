@@ -14,6 +14,7 @@ pub struct MergeConflict {
 
 pub(super) struct Fields {
     order: [Vec<String>; 2],
+    pub(super) whole_incoming: Option<bool>,
     local: Value,
     incoming: Value,
     candidate: Value,
@@ -53,6 +54,7 @@ impl Fields {
         let (ours, theirs) = (encode(local)?, encode(incoming)?);
         let mut fields = Self {
             order,
+            whole_incoming: None,
             next_id: ours["next_id"]
                 .as_u64()
                 .unwrap()
@@ -134,6 +136,9 @@ impl Fields {
     pub(super) fn choose(&mut self, incoming: bool) -> Option<String> {
         let (path, label) = self.conflicts.pop_front()?;
         self.displayed.take();
+        if path.is_empty() {
+            self.whole_incoming = Some(incoming);
+        }
         if incoming {
             if path.is_empty() {
                 self.order.swap(0, 1);

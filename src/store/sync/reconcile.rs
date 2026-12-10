@@ -113,6 +113,9 @@ fn revision(
         collection,
         parent: parent_hash(Some(first)),
         merged_parent: parent_hash(merged),
+        whole_incoming: None,
+        // Only the agreed anchor is synthesized directly on the merge base.
+        sync_anchor: merged.is_none(),
     };
     let bytes = sql::seal(repo.path(), secret, &snapshot)?;
     write_commit(
