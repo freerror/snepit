@@ -58,7 +58,7 @@ Right-click **All projects** to create a project, or a project to add a child. T
 
 ## Install the sync backend on a Linux server
 
-Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/) on the server. From a copy of this repository, run:
+Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/) on the server. Open the directory containing `compose.yaml` and run:
 
 ```sh
 docker compose up -d --build --wait
@@ -83,8 +83,8 @@ SNEPIT_DOMAIN=sync.example.com
 
 Run `docker compose up -d --wait` again. The included Caddy proxy obtains a TLS certificate. Connect each device to `https://sync.example.com` with the same token. If you already run an HTTPS proxy, skip the profile and forward your hostname to `127.0.0.1:8765` instead.
 
-**Check the mirror.** Run `docker compose ps`: both `db` and `mirror` should show `(healthy)`, and only `mirror` should publish a port (`127.0.0.1:8765`). On the server, `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/head` should return `401` without a token. The mirror’s health check tests the same endpoint with the token. If startup fails, check `docker compose logs mirror db`.
+**Check the mirror.** Run `docker compose ps`. Look for `(healthy)` next to both `db` and `mirror`. In the default setup, only `mirror` publishes a port (`127.0.0.1:8765`); with HTTPS enabled, `https` also publishes ports 80 and 443. If either `db` or `mirror` fails to start, run `docker compose logs mirror db` to see why.
 
-**Check a sync round trip.** On a disposable mirror, connect two copies of the same vault. Save a snippet in the first, wait for it to appear in the second, then edit it there. Check that the edit appears in the first copy and that the previous version is still in its history.
+**Check that your devices sync.** Save a test snippet on one connected device. When it appears on the other device, edit it there. The first device should show the edit and keep the previous version in the snippet’s history.
 
 **Stop and restart.** Run `docker compose down`, then `docker compose up -d --wait` from the same directory with the same Compose project name. The named volumes keep the history and token; clients can reconnect without changing their settings. **Do not add `-v`** unless you intend to erase them.
