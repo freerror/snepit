@@ -83,4 +83,8 @@ SNEPIT_DOMAIN=sync.example.com
 
 Run `docker compose up -d --wait` again. The included Caddy proxy obtains a TLS certificate. Connect each device to `https://sync.example.com` with the same token. If you already run an HTTPS proxy, skip the profile and forward your hostname to `127.0.0.1:8765` instead.
 
-**Check or stop the mirror.** `docker compose ps` shows service health; `docker compose logs mirror db` shows startup errors. `docker compose down` stops the stack but keeps the vault history and token in named volumes. **Do not add `-v`** unless you intend to erase them.
+**Check the mirror.** Run `docker compose ps`: both `db` and `mirror` should show `(healthy)`, and only `mirror` should publish a port (`127.0.0.1:8765`). On the server, `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/head` should return `401` without a token. The mirror’s health check tests the same endpoint with the token. If startup fails, check `docker compose logs mirror db`.
+
+**Check a sync round trip.** On a disposable mirror, connect two copies of the same vault. Save a snippet in the first, wait for it to appear in the second, then edit it there. Check that the edit appears in the first copy and that the previous version is still in its history.
+
+**Stop and restart.** Run `docker compose down`, then `docker compose up -d --wait` from the same directory with the same Compose project name. The named volumes keep the history and token; clients can reconnect without changing their settings. **Do not add `-v`** unless you intend to erase them.
