@@ -1,0 +1,79 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    network_mode: none
+    command: ["postgres", "-c", "listen_addresses="]
+    environment:
+      POSTGRES_DB: snepit
+      POSTGRES_INITDB_ARGS: --auth-local=peer
+      # initdb requires a bootstrap password. No client uses it: TCP is off,
+      # and the local socket authenticates the container's Unix user instead.
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+    volumes:
+      - database:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
+      - ./deploy/init-mirror.sql:/docker-entrypoint-initdb.d/01-mirror.sql:ro
+    healthcheck:
+      # Don't mistake the temporary initdb server for the final postmaster.
+      test: ["CMD-SHELL", "[ \"$$(cat /proc/1/comm)\" = postgres ] && gosu postgres pg_isready -q -d snepit"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mirror:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: host=/var/run/postgresql dbname=snepit user=nobody
+      SNEPIT_SYNC_BIND: 0.0.0.0
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        cd /var/lib/snepit
+        if [ ! -e token ]; then
+          head -c 32 /dev/urandom | base64 > token.new
+          test "$$(wc -c < token.new)" -eq 45
+          mv token.new token
+        fi
+        SNEPIT_SYNC_TOKEN=$$(cat token)
+        export SNEPIT_SYNC_TOKEN
+        exec snepit-sync-server
+    volumes:
+      - socket:/var/run/postgresql:ro
+      - credentials:/var/lib/snepit
+    ports:
+      - "127.0.0.1:8765:8765"
+    healthcheck:
+      test: ["CMD-SHELL", "printf 'Authorization: Bearer %s\\n' \"$$(cat /var/lib/snepit/token)\" | curl -fsS --header @- http://127.0.0.1:8765/head >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  https:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    depends_on:
+      mirror:
+        condition: service_healthy
+    command: ["caddy", "reverse-proxy", "--from", "${SNEPIT_DOMAIN:-localhost}", "--to", "mirror:8765"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+      - caddy_config:/config
+
+volumes:
+  database:
+  socket:
+  credentials:
+  certificates:
+  caddy_config:
